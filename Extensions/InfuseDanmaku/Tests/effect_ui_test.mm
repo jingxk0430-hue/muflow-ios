@@ -125,7 +125,7 @@ static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
                 [self verifyAutoMatchTransitions];
             NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup",@"stable metadata auto trigger",@"next episode cancels old AI",@"stale AI completion discarded",@"stop cancels AI"]} options:NSJSONWritingPrettyPrinted error:nil];
             NSMutableDictionary *readback=[[NSJSONSerialization JSONObjectWithData:result options:0 error:nil] mutableCopy];
-            readback[@"folderPickerChecks"]=@[@"folder-only open-in-place",@"retained delegate",@"original directory URL and child bytes unchanged",@"exactly-once completion",@"cancel, dismiss, host close and retry",@"duplicate request protection",@"unsupported host ABI preserved"];
+            readback[@"folderPickerChecks"]=@[@"original folder-only open-in-place picker",@"retained host delegate after autorelease pool",@"original directory URL and child bytes unchanged",@"host saves connection before UI completion",@"modern and legacy selection, cancel, host close and retry",@"duplicate request protection",@"unrelated file pickers unchanged",@"unsupported host ABI preserved"];
             result=[NSJSONSerialization dataWithJSONObject:readback options:NSJSONWritingPrettyPrinted error:nil];
             [result writeToFile:[directory stringByAppendingPathComponent:@"effect-ui-result.json"] atomically:YES];
             });
