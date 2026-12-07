@@ -267,6 +267,7 @@ struct IFDAutoMatcher {
             var remaining = rows
             for _ in 0..<3 {
                 if sourceAttempts >= 6 { break searchPages }
+                if remaining.isEmpty { break }
                 guard var choice = try await select(identity, remaining) else { break }
                 for site in ["qq", "qiyi", "youku", "bilibili1"] where choice.links[site] != nil {
                     do {

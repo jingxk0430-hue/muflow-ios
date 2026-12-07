@@ -91,6 +91,7 @@ struct AutoMatchTests {
                 let input = try JSONSerialization.jsonObject(with: Data(messages[1]["content"]!.utf8)) as! [String: Any]
                 if input["metadata"] != nil { return try aiResponse(String(decoding: JSONEncoder().encode(animation), as: UTF8.self)) }
                 let candidates = input["candidates"] as! [[String: Any]]
+                try expect(!candidates.isEmpty, "never ask AI to select from exhausted candidates")
                 return try aiResponse("{\"id\":\"\(candidates[0]["id"]!)\",\"confidence\":0.99,\"sameSeason\":true}")
             }
             if request.url!.host == "api.so.360kan.com" {
