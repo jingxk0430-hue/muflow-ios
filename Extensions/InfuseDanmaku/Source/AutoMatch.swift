@@ -154,7 +154,7 @@ struct IFDAutoMatcher {
     }
 
     func identify(_ metadata: [String: String]) async throws -> IFDIdentity {
-        guard metadata.count <= 220, metadata.allSatisfy({ $0.key.count <= 80 && $0.value.count <= 200 && !$0.value.contains("://") && !$0.value.contains("/") && !$0.value.contains("\\") }) else {
+        guard metadata.count <= 240, metadata.allSatisfy({ $0.key.count <= 80 && $0.value.count <= 200 && !$0.value.contains("://") && !$0.value.contains("/") && !$0.value.contains("\\") }) else {
             throw IFDAutoError.message("剧集标题格式无效，请纠正剧名和集数。")
         }
         // A chat correction may intentionally override the playing filename.
@@ -165,6 +165,7 @@ struct IFDAutoMatcher {
         中文第X季/第X集也要解析。剧集不能当成电影。year/season/episode只能来自输入明确证据，不依靠记忆补全。
         没有足够证据时填null并降低confidence。filename仅是文件名，不是文件路径。
         分季作品的通用year字段可能是整剧首播年，不要把它当成当前季首播年；无法证明年份属于当前季时year填null。
+        current.seriesName/current.seasonNumber/current.episodeNumber来自当前播放项的Infuse元数据，明确时优先于文件名；current.title可能是单集标题，不要误当剧名。
         若存在userRequest，这是用户本次要查找的剧集，明确的剧名、季集纠正优先于宿主元数据。
         previousRequest0等是按时间顺序排列的最近请求，previousTitle/previousSeason/previousEpisode是上次成功匹配，可辅助理解“换第19集”等省略表达。只返回本次查询的身份，不编造播放链接。
         """, ["metadata": metadata])
@@ -185,6 +186,13 @@ struct IFDAutoMatcher {
     }
 
     static func explicitIdentity(_ metadata: [String: String]) throws -> IFDIdentity? {
+        // Canonical fields come only from the verified current-item chain.
+        // Its scraped identity outranks a misleading filename.
+        if let title=metadata["current.seriesName"],let seasonText=metadata["current.seasonNumber"],let episodeText=metadata["current.episodeNumber"] {
+            guard let season=chineseNumber(seasonText),let episode=chineseNumber(episodeText) else { return nil }
+            let current=IFDIdentity(title:title,year:nil,season:season,episode:episode,isMovie:false,confidence:1)
+            try current.validate();return current
+        }
         var matches: [IFDIdentity] = []
         let patterns = [#"^(.*?)S([0-9]{1,2})[ ._\-]*E([0-9]{1,4})(?![0-9])"#,
                         #"^(.*?)第\s*([0-9一二两三四五六七八九十]+)\s*季[ ._\-]*第?\s*([0-9一二两三四五六七八九十]+)\s*集"#]
@@ -217,7 +225,7 @@ struct IFDAutoMatcher {
             groups[parts.dropLast().joined(separator:"."), default:[:]][parts.last ?? key] = value
         }
         for group in groups.values {
-            guard let title = group["seriesTitle"] ?? group["showTitle"] ?? group["title"],
+            guard let title = group["seriesName"] ?? group["seriesTitle"] ?? group["showTitle"] ?? group["title"],
                   let token = group["episodeNumber"] else { continue }
             let movie = token == "电影"
             guard movie || chineseNumber(token) != nil else { continue }

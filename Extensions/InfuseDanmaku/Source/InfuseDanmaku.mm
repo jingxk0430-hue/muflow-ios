@@ -361,6 +361,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     UIAction *autoStatus=[UIAction actionWithTitle:[@"MiniMax：" stringByAppendingString:self.autoStatus?:@"等待识别"] image:nil identifier:nil handler:^(__unused UIAction *a){}];
     autoStatus.attributes=UIMenuElementAttributesDisabled;[items addObject:autoStatus];
     [items addObject:[self action:@"聊天找弹幕" block:^(IFDSession *s){[s openDanmakuChat];}]];
+    [items addObject:[self action:@"查看当前视频信息" block:^(IFDSession *s){[s message:[s currentMetadataSummary]];}]];
     [items addObject:[self action:@"查看识别与匹配详情" block:^(IFDSession *s){[s showMatchDetails];}]];
     [items addObject:[self action:@"配置 MiniMax" block:^(IFDSession *s){[s configureAI];}]];
     [items addObject:[self action:(self.autoEnabled?@"关闭自动匹配":@"开启自动匹配") block:^(IFDSession *s){
@@ -718,6 +719,26 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
         [text appendFormat:@"\n\n作品：%@\n季：%@　集：%@\n来源：%@",match[@"title"],match[@"season"],match[@"episode"],match[@"source"]];
     }
     [self message:text];
+}
+- (NSString *)currentMetadataSummary {
+    NSDictionary *snapshot=IFDHostMetadata(self.controller);
+    if(!snapshot.count)return @"Infuse 暂未返回可读取的剧名或季集信息。可以在聊天找弹幕中填写剧名和集数。";
+    NSArray *fields=@[@[@"剧名",@"seriesName",@"seriesTitle",@"showTitle"],@[@"原标题",@"originalTitle"],@[@"标题",@"title"],
+        @[@"单集标题",@"episodeTitle"],@[@"文件名",@"filename",@"fileName"],@[@"季数",@"seasonNumber"],@[@"集数",@"episodeNumber"],@[@"年份线索",@"year"]];
+    NSMutableArray *lines=[NSMutableArray arrayWithObject:@"以下是当前从 Infuse 实际读到的信息："];
+    for(NSArray *group in fields){
+        NSMutableOrderedSet *values=[NSMutableOrderedSet new];
+        for(NSString *key in [snapshot.allKeys sortedArrayUsingSelector:@selector(compare:)]){
+            if([group indexOfObject:key.pathExtension]!=NSNotFound&&[group indexOfObject:key.pathExtension]>0)
+                [values addObject:snapshot[key]];
+        }
+        if(values.count){
+            NSArray *limited=[values.array subarrayWithRange:NSMakeRange(0,MIN(values.count,3))];
+            [lines addObject:[NSString stringWithFormat:@"\n%@：%@%@",group[0],[limited componentsJoinedByString:@" / "],values.count>3?@"（还有其他值）":@""]];
+        }
+    }
+    [lines addObject:@"\n自动匹配会使用这些文本；年份线索可能是整剧首播年。缺少的信息可以用聊天或纠正季集补充。"];
+    return [lines componentsJoinedByString:@"\n"];
 }
 - (void)configureAI {
     UIViewController *vc=self.controller;if(!vc||vc.presentedViewController)return;

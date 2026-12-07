@@ -30,9 +30,42 @@ static BOOL IFDTestRefresh;
 @end
 @interface IFDTestController : UIViewController
 @property(nonatomic,strong) IFDTestPlayer *player;
+@property(nonatomic,strong) id modelContainer;
 @end
 @implementation IFDTestController
 @end
+@interface IFDTestMetadataNode : NSObject
+@property(nonatomic,strong) id currentItem;
+@property(nonatomic,strong) id vfsItem;
+@property(nonatomic,strong) id metadata;
+@property(nonatomic,copy) NSString *seriesName;
+@property(nonatomic,copy) NSString *title;
+@property(nonatomic,copy) NSString *fileName;
+@property(nonatomic,strong) NSNumber *seasonNumber;
+@property(nonatomic,strong) NSNumber *episodeNumber;
+@end
+@implementation IFDTestMetadataNode
+@end
+@interface IFDTestBadMetadataNode : NSObject
+- (double)currentItem;
+@end
+@implementation IFDTestBadMetadataNode
+- (double)currentItem{return 3.14;}
+@end
+static void IFDVerifyCurrentMetadata(IFDTestController *controller){
+    IFDTestMetadataNode *model=[IFDTestMetadataNode new],*item=[IFDTestMetadataNode new],*vfs=[IFDTestMetadataNode new],*asset=[IFDTestMetadataNode new];
+    model.currentItem=item;item.vfsItem=vfs;vfs.metadata=asset;
+    asset.seriesName=@"一人之下";asset.title=@"这是单集标题";asset.seasonNumber=@6;asset.episodeNumber=@18;
+    vfs.fileName=@"/private/library/一人之下S01E01.mp4";
+    controller.modelContainer=model;
+    NSDictionary *snapshot=IFDHostMetadata(controller);
+    assert([snapshot[@"current.seriesName"] isEqual:@"一人之下"]&&[snapshot[@"current.seasonNumber"] isEqual:@"6"]&&[snapshot[@"current.episodeNumber"] isEqual:@"18"]);
+    assert([snapshot.allValues containsObject:@"一人之下S01E01.mp4"]);
+    for(NSString *value in snapshot.allValues)assert(![value containsString:@"/private"]);
+    controller.modelContainer=[IFDTestBadMetadataNode new];
+    assert(IFDHostMetadata(controller)[@"current.seriesName"]==nil);
+    controller.modelContainer=nil;
+}
 @interface IFDTestApp : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) IFDSession *session;
@@ -43,6 +76,7 @@ static BOOL IFDTestRefresh;
     IFDVerifyFolderPicker();
     self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     IFDTestController *vc=[IFDTestController new];vc.player=[IFDTestPlayer new];
+    IFDVerifyCurrentMetadata(vc);
     vc.player.currentTime=7.25;vc.player.isPaused=YES;vc.player.playbackRate=1;
     self.window.rootViewController=vc;[self.window makeKeyAndVisible];vc.view.backgroundColor=[UIColor colorWithWhite:.08 alpha:1];
     self.session=[[IFDSession alloc] initWithController:vc];[self.session start];
@@ -130,6 +164,7 @@ static BOOL IFDTestRefresh;
             NSMutableDictionary *readback=[[NSJSONSerialization JSONObjectWithData:result options:0 error:nil] mutableCopy];
             readback[@"folderPickerChecks"]=@[@"original folder-only open-in-place picker",@"retained host delegate after autorelease pool",@"original directory URL and child bytes unchanged",@"host saves connection before UI completion",@"modern and legacy selection, cancel, host close and retry",@"duplicate request protection",@"unrelated file pickers unchanged",@"unsupported host ABI preserved"];
             readback[@"chatChecks"]=@[@"native sheet and menu",@"text send with bounded context",@"new query cancels old request",@"late reply ignored",@"accepted comments report in chat",@"follow-up receives matched identity",@"cancel and late completion",@"keyboard-safe layout and dismiss"];
+            readback[@"metadataChecks"]=@[@"verified modelContainer/currentItem/vfsItem/metadata selector chain",@"seriesName and NSNumber season/episode",@"path reduced to basename",@"invalid getter ABI skipped",@"actual host values in current-video summary"];
             result=[NSJSONSerialization dataWithJSONObject:readback options:NSJSONWritingPrettyPrinted error:nil];
             [result writeToFile:[directory stringByAppendingPathComponent:@"effect-ui-result.json"] atomically:YES];
                 }];
@@ -162,7 +197,7 @@ static BOOL IFDTestRefresh;
     assert([self.session.autoDiagnostics isEqual:diagnostics]&&[self.session.autoStatus containsString:@"来源弹幕"]);
     BOOL detailsMenu=NO;
     for(UIMenuElement *item in self.session.controlsMenu.children)if([item.title isEqual:@"查看识别与匹配详情"])detailsMenu=YES;
-    assert(detailsMenu);[self.session stop];
+    assert(detailsMenu);assert([[self.session currentMetadataSummary] containsString:@"Fixture.S01E02.mkv"]);[self.session stop];
     IFDTestAICompletion=nil;IFDTestAIEnabled=NO;
 }
 - (void)verifyChat:(void (^)(void))done {
@@ -175,7 +210,7 @@ static BOOL IFDTestRefresh;
         panel.input.text=@"帮我找一人之下第六季第18集弹幕";[panel send];
         assert([IFDTestMetadata[@"userRequest"] containsString:@"第18集"]&&!IFDTestRefresh);
         NSProgress *old=self.session.onlineProgress;void (^late)(NSDictionary *,NSError *)=IFDTestAICompletion;
-        panel.input.text=@"换第19集";[panel send];assert(old.cancelled);
+        panel.input.text=@"换第19集";[panel textFieldShouldReturn:panel.input];assert(old.cancelled);
         assert([IFDTestMetadata[@"previousRequest0"] containsString:@"第18集"]);
         late(nil,[NSError errorWithDomain:@"fixture" code:1 userInfo:@{NSLocalizedDescriptionKey:@"不应出现的旧回复"}]);
         assert(![panel.transcript.text containsString:@"不应出现的旧回复"]);
@@ -189,12 +224,21 @@ static BOOL IFDTestRefresh;
             NSProgress *pending=self.session.onlineProgress;void (^stale)(NSDictionary *,NSError *)=IFDTestAICompletion;
             [panel cancelSearch];assert(pending.cancelled);stale(payload,nil);
             assert([panel.transcript.text containsString:@"已取消查找"]);
+            [panel.input becomeFirstResponder];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
             [self.window layoutIfNeeded];
+            CGRect input=[panel.input convertRect:panel.input.bounds toView:panel.view];
+            assert(CGRectGetMaxY(input)<=CGRectGetMinY(panel.view.keyboardLayoutGuide.layoutFrame));
+            assert(input.size.width>panel.view.bounds.size.width*.6);
+            [panel.input resignFirstResponder];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
             NSString *directory=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
             UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
             UIImage *image=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *c){[self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];}];
             [UIImagePNGRepresentation(image) writeToFile:[directory stringByAppendingPathComponent:@"chat-ui-preview.png"] atomically:YES];
             [panel close];assert(panel.closed);IFDTestAICompletion=nil;done();
+            });
+            });
         });
     });
 }

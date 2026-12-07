@@ -1,8 +1,9 @@
 #pragma once
 #import "HostReader.hpp"
 
-// These are bounded, ABI-checked candidates, not a claim about Infuse's private
-// runtime. Unknown/missing properties are skipped; no KVC or ivar access.
+// Infuse 8.5.1 method tables confirm modelContainer -> currentItem -> vfsItem
+// -> metadata, with seriesName/seasonNumber/episodeNumber on VFSMetadataAsset.
+// Runtime presence and signatures are still checked; no KVC or ivar access.
 static id IFDMetadataValue(id object, NSString *name) {
     @try {
         SEL selector=NSSelectorFromString(name);
@@ -21,15 +22,28 @@ static id IFDMetadataValue(id object, NSString *name) {
     } @catch(__unused NSException *e) {return nil;}
 }
 
+static id IFDMetadataObject(id object, NSString *field) {
+    return [object isKindOfClass:NSDictionary.class]?object[field]:IFDMetadataValue(object,field);
+}
+
 static NSDictionary<NSString *,NSString *> *IFDHostMetadata(id controller) {
     if(!controller)return @{};
-    NSMutableArray *objects=[NSMutableArray arrayWithObject:controller];
+    id model=IFDMetadataObject(controller,@"modelContainer");
+    id item=IFDMetadataObject(model,@"currentItem");
+    id vfs=IFDMetadataObject(item,@"vfsItem")?:item;
+    id asset=IFDMetadataObject(vfs,@"metadata");
+    // The current item's verified metadata takes priority over unrelated
+    // player helpers so the bounded fallback traversal cannot crowd it out.
+    NSMutableArray *objects=[NSMutableArray new];
     NSHashTable *seen=[NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
-    [seen addObject:controller];
+    for(id object in @[asset?:NSNull.null,vfs?:NSNull.null,item?:NSNull.null,model?:NSNull.null,controller]){
+        if(object==NSNull.null||[object isKindOfClass:NSString.class]||[object isKindOfClass:NSNumber.class]||[object isKindOfClass:NSArray.class]||[seen containsObject:object])continue;
+        [seen addObject:object];[objects addObject:object];
+    }
     NSMutableDictionary *values=[NSMutableDictionary new];
-    NSArray *fields=@[@"seriesTitle",@"showTitle",@"originalTitle",@"title",@"episodeTitle",
+    NSArray *fields=@[@"seriesName",@"seriesTitle",@"showTitle",@"originalTitle",@"title",@"episodeTitle",
                       @"filename",@"fileName",@"seasonNumber",@"episodeNumber",@"year"];
-    NSArray *edges=@[@"modelContainer",@"player",@"currentItem",@"mediaItem",@"videoItem",@"item",@"file",@"metadata"];
+    NSArray *edges=@[@"modelContainer",@"currentItem",@"vfsItem",@"metadata",@"player",@"mediaItem",@"videoItem",@"item",@"file"];
     for(NSUInteger index=0;index<objects.count && index<20;++index){
         id object=objects[index];
         for(NSString *field in fields){
@@ -39,7 +53,10 @@ static NSDictionary<NSString *,NSString *> *IFDHostMetadata(id controller) {
             if([field.lowercaseString containsString:@"filename"] || [text hasPrefix:@"/"])
                 text=text.lastPathComponent;
             text=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if(text.length && text.length<=200)values[[NSString stringWithFormat:@"%lu.%@",(unsigned long)index,field]]=text;
+            if(text.length && text.length<=200){
+                NSString *prefix=object==asset?@"current":[NSString stringWithFormat:@"%lu",(unsigned long)index];
+                values[[prefix stringByAppendingFormat:@".%@",field]]=text;
+            }
         }
         // Only the basename crosses the bridge; never include server/user paths.
         id fileURL=IFDMetadataValue(object,@"fileURL");

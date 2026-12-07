@@ -21,6 +21,10 @@ enum TencentAutoMatchTests {
         }
         let structured=try await matcher.identify(["2.seriesTitle":"一人之下","2.seasonNumber":"6","2.episodeNumber":"18","2.year":"2016"])
         try AutoMatchTests.expect(structured == identity(),"structured metadata ignores generic series year")
+        let asset=try await matcher.identify(["0.seriesName":"一人之下","0.title":"单集标题不是剧名","0.seasonNumber":"6","0.episodeNumber":"18"])
+        try AutoMatchTests.expect(asset == identity(),"verified VFSMetadataAsset seriesName must precede episode title")
+        let authoritative=try await matcher.identify(["current.seriesName":"一人之下","current.title":"第18集标题","current.seasonNumber":"6","current.episodeNumber":"18","1.filename":"一人之下S01E01.mp4"])
+        try AutoMatchTests.expect(authoritative == identity(),"current scraped metadata outranks a conflicting filename")
         let selected=try await matcher.select(identity(),[work]);try AutoMatchTests.expect(selected?.id=="s6","exact title selection without AI")
         var checks=["explicit filename and host fields without AI","same-title same-season selection"]
         let tabs:[[String:Any]]=[

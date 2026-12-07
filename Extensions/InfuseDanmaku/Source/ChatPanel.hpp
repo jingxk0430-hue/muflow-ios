@@ -29,6 +29,9 @@
     UIButton *send=[UIButton buttonWithType:UIButtonTypeSystem];
     [send setTitle:@"发送" forState:UIControlStateNormal];send.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     send.accessibilityIdentifier=@"danmaku-chat-send";[send addTarget:self action:@selector(send) forControlEvents:UIControlEventTouchUpInside];
+    [send setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [send setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.input setContentHuggingPriority:UILayoutPriorityDefaultLow-1 forAxis:UILayoutConstraintAxisHorizontal];
     self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     UIStackView *bar=[[UIStackView alloc] initWithArrangedSubviews:@[self.input,self.spinner,send]];bar.spacing=12;bar.alignment=UIStackViewAlignmentCenter;
     for(UIView *view in @[self.transcript,bar]){view.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:view];}
@@ -55,7 +58,12 @@
         [display appendAttributedString:[[NSAttributedString alloc] initWithString:[message[@"text"] stringByAppendingString:@"\n\n"] attributes:@{NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleBody],NSForegroundColorAttributeName:UIColor.labelColor}]];
     }
     self.transcript.attributedText=display;
-    if(display.length)[self.transcript scrollRangeToVisible:NSMakeRange(display.length-1,1)];
+    __weak IFDChatPanel *weak=self;
+    dispatch_async(dispatch_get_main_queue(),^{
+        IFDChatPanel *panel=weak;if(!panel||panel.closed)return;
+        [panel.transcript layoutIfNeeded];NSUInteger length=panel.transcript.text.length;
+        if(length)[panel.transcript scrollRangeToVisible:NSMakeRange(length-1,1)];
+    });
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {[self send];return NO;}
 - (void)send {
