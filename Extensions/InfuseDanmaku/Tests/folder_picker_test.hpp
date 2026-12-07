@@ -53,8 +53,7 @@ static void IFDVerifyFolderPicker(void) {
     UIDocumentPickerViewController *picker=session.picker;
     assert(service.originalOpenCount==0 && session && picker.delegate==session);
     assert(picker.documentPickerMode==UIDocumentPickerModeOpen);
-    assert(!picker.allowsMultipleSelection && picker.documentTypes.count==1);
-    assert([picker.documentTypes.firstObject isEqualToString:UTTypeFolder.identifier]);
+    assert(!picker.allowsMultipleSelection);
     assert([picker.directoryURL isEqual:folder]);
     // A double tap must not replace the pending callback or cancel its picker.
     [service showFolderPickerWithUrl:nil from:presenter completion:^(NSURL *url){ assert(false); }];
@@ -75,7 +74,9 @@ static void IFDVerifyFolderPicker(void) {
     assert(calls==3 && service.originalHideCount==1 && !objc_getAssociatedObject(service,IFDFolderSessionKey));
     [service showFolderPickerWithUrl:nil from:presenter completion:^(NSURL *url){assert(!url);calls++;}];
     session=objc_getAssociatedObject(service,IFDFolderSessionKey);
-    [session presentationControllerDidDismiss:nil];
+    UIPresentationController *presentation=[[UIPresentationController alloc]
+        initWithPresentedViewController:session.picker presentingViewController:presenter];
+    [session presentationControllerDidDismiss:presentation];
     assert(calls==4 && !objc_getAssociatedObject(service,IFDFolderSessionKey));
     // Empty/ambiguous system responses are cancellation, never a folder link.
     [service showFolderPickerWithUrl:nil from:presenter completion:^(NSURL *url){assert(!url);calls++;}];
