@@ -358,7 +358,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
                                   (double)self.fontSize,self.delay]) image:nil identifier:nil handler:^(__unused UIAction *a){}];
     status.attributes=UIMenuElementAttributesDisabled;
     [items addObject:status];
-    UIAction *autoStatus=[UIAction actionWithTitle:[@"MiniMax：" stringByAppendingString:self.autoStatus?:@"等待识别"] image:nil identifier:nil handler:^(__unused UIAction *a){}];
+    UIAction *autoStatus=[UIAction actionWithTitle:[@"自动匹配：" stringByAppendingString:self.autoStatus?:@"等待识别"] image:nil identifier:nil handler:^(__unused UIAction *a){}];
     autoStatus.attributes=UIMenuElementAttributesDisabled;[items addObject:autoStatus];
     [items addObject:[self action:@"聊天找弹幕" block:^(IFDSession *s){[s openDanmakuChat];}]];
     [items addObject:[self action:@"查看当前视频信息" block:^(IFDSession *s){[s message:[s currentMetadataSummary]];}]];

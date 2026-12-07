@@ -29,7 +29,7 @@
     UIButton *send=[UIButton buttonWithType:UIButtonTypeSystem];
     [send setTitle:@"发送" forState:UIControlStateNormal];send.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     send.accessibilityIdentifier=@"danmaku-chat-send";[send addTarget:self action:@selector(send) forControlEvents:UIControlEventTouchUpInside];
-    [send setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [send setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
     [send setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.input setContentHuggingPriority:UILayoutPriorityDefaultLow-1 forAxis:UILayoutConstraintAxisHorizontal];
     self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
