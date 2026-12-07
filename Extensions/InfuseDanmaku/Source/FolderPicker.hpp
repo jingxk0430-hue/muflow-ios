@@ -9,12 +9,12 @@ typedef void (^IFDFolderCompletion)(NSURL *);
 static const void *IFDFolderSessionKey=&IFDFolderSessionKey;
 
 static void IFDFolderTrace(NSString *stage) {
-    NSLog(@"[InfuseDanmaku folder 0.3.1] %@",stage);
+    NSLog(@"[InfuseDanmaku folder 0.4.1] %@",stage);
     // Do not record directory paths, names, URLs or selected folder contents.
     NSString *root=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     if (!root) return;
     NSString *path=[root stringByAppendingPathComponent:@"Infuse-folder-diagnostics.txt"];
-    NSString *line=[NSString stringWithFormat:@"%@ 0.3.1 %@\n",NSDate.date,stage];
+    NSString *line=[NSString stringWithFormat:@"%@ 0.4.1 %@\n",NSDate.date,stage];
     NSData *data=[line dataUsingEncoding:NSUTF8StringEncoding];
     NSFileHandle *file=[NSFileHandle fileHandleForWritingAtPath:path];
     if (!file) { [data writeToFile:path atomically:YES]; return; }
