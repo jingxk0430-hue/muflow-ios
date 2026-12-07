@@ -12,6 +12,7 @@
 #import "EffectAnimation.hpp"
 #import "BASScene.hpp"
 #import "BiliMaskPipeline.hpp"
+#import "FolderPicker.hpp"
 
 @interface IFDOnlineSourceBridge : NSObject
 + (NSProgress *)loadSourceURL:(NSString *)source completion:(void (^)(NSDictionary *, NSError *))completion;
@@ -954,6 +955,7 @@ static void IFDInstallClass(Class cls) {
     [installed addObject:name];
 }
 static void IFDInstall(void) {
+    IFDInstallFolderPicker();
     IFDInstallMenuHooks();
     for (NSString *name in @[@"FCVideoViewController",@"_TtC6infuse21FCVideoViewController"])
         IFDInstallClass(NSClassFromString(name));

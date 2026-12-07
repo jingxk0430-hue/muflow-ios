@@ -1,6 +1,7 @@
 // Exercise the actual UIKit composition, parser and asynchronous bitmap path.
 #import "../Source/InfuseDanmaku.mm"
 #include <cassert>
+#import "folder_picker_test.hpp"
 @implementation IFDOnlineSourceBridge
 + (NSProgress *)loadSourceURL:(NSString *)source completion:(void (^)(NSDictionary *,NSError *))completion {
     (void)source;(void)completion;return nil;
@@ -34,6 +35,7 @@
 @implementation IFDTestApp
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)app;(void)options;
+    IFDVerifyFolderPicker();
     self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     IFDTestController *vc=[IFDTestController new];vc.player=[IFDTestPlayer new];
     vc.player.currentTime=7.25;vc.player.isPaused=YES;vc.player.playbackRate=1;
@@ -118,6 +120,9 @@
                 assert(self.session.sceneLayers.count==1);self.session.effectsEnabled=NO;[self.session rebuild];assert(self.session.sceneLayers.count==0);
                 [self.session stop];assert(self.session.labels.count==0&&self.session.sceneLayers.count==0&&self.session.displayLink==nil);
             NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup"]} options:NSJSONWritingPrettyPrinted error:nil];
+            NSMutableDictionary *readback=[[NSJSONSerialization JSONObjectWithData:result options:0 error:nil] mutableCopy];
+            readback[@"folderPickerChecks"]=@[@"folder-only open-in-place",@"retained delegate",@"original directory URL and child bytes unchanged",@"exactly-once completion",@"cancel, dismiss, host close and retry",@"duplicate request protection",@"unsupported host ABI preserved"];
+            result=[NSJSONSerialization dataWithJSONObject:readback options:NSJSONWritingPrettyPrinted error:nil];
             [result writeToFile:[directory stringByAppendingPathComponent:@"effect-ui-result.json"] atomically:YES];
             });
         });
