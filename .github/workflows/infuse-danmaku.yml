@@ -43,6 +43,8 @@ jobs:
         run: |
           clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -framework Foundation Tests/host_reader_test.mm -o "$RUNNER_TEMP/host-reader-test"
           "$RUNNER_TEMP/host-reader-test"
+      - name: Verify MiniMax identity and real episode matching
+        run: bash scripts/test-auto-match.sh
       - name: Verify compositor animation and playback transitions
         run: |
           clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework QuartzCore -framework CoreGraphics Tests/layer_motion_test.mm -o "$RUNNER_TEMP/layer-motion-test"

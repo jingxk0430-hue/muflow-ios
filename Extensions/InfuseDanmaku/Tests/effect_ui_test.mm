@@ -6,6 +6,15 @@
     (void)source;(void)completion;return nil;
 }
 @end
+@implementation IFDAutoMatchBridge
++ (BOOL)hasAPIKey{return NO;}
++ (BOOL)saveAPIKey:(NSString *)key{(void)key;return NO;}
++ (NSString *)modelName{return @"fixture";}
++ (BOOL)saveModelName:(NSString *)model{(void)model;return NO;}
++ (NSProgress *)loadMetadata:(NSDictionary *)metadata completion:(void (^)(NSDictionary *,NSError *))completion {
+    (void)metadata;(void)completion;return nil;
+}
+@end
 @interface IFDTestPlayer : NSObject
 @property double currentTime;
 @property BOOL isPaused;

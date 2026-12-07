@@ -5,6 +5,7 @@
 #import "../Core/Timeline.hpp"
 #import "../Core/MediaClock.hpp"
 #import "HostReader.hpp"
+#import "HostMetadata.hpp"
 #import "LayerMotion.hpp"
 #import "TextBitmap.hpp"
 #import "EffectModel.hpp"
@@ -14,6 +15,13 @@
 
 @interface IFDOnlineSourceBridge : NSObject
 + (NSProgress *)loadSourceURL:(NSString *)source completion:(void (^)(NSDictionary *, NSError *))completion;
+@end
+@interface IFDAutoMatchBridge : NSObject
++ (BOOL)hasAPIKey;
++ (BOOL)saveAPIKey:(NSString *)key;
++ (NSString *)modelName;
++ (BOOL)saveModelName:(NSString *)model;
++ (NSProgress *)loadMetadata:(NSDictionary *)metadata completion:(void (^)(NSDictionary *, NSError *))completion;
 @end
 @class IFDSession;
 static NSHashTable<IFDSession *> *IFDSessions;
@@ -213,6 +221,13 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 @property(nonatomic, strong) UIMenu *controlsMenu;
 @property(nonatomic, strong) NSProgress *onlineProgress;
 @property NSUInteger loadGeneration;
+@property(nonatomic,strong) NSTimer *metadataTimer;
+@property(nonatomic,copy) NSDictionary<NSString *,NSString *> *hostMetadata;
+@property(nonatomic,copy) NSString *metadataFingerprint;
+@property(nonatomic,copy) NSString *pendingFingerprint;
+@property(nonatomic,copy) NSString *autoStatus;
+@property BOOL autoEnabled;
+@property BOOL manualSelection;
 @property(nonatomic, strong) CADisplayLink *displayLink;
 @property(nonatomic, strong) NSArray<IFDComment *> *comments;
 @property(nonatomic,strong) NSCache<NSNumber *,IFDBASPrepared *> *sceneCache;
@@ -261,6 +276,11 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 - (void)resetMask;
 - (void)updateMaskAt:(double)time jumped:(BOOL)jumped;
 - (void)showSourceReport;
+- (void)pollMetadata;
+- (void)matchMetadata:(NSDictionary *)metadata;
+- (void)configureAI;
+- (void)correctIdentity;
+- (void)acceptPayload:(NSDictionary *)result generation:(NSUInteger)generation automatic:(BOOL)automatic;
 @end
 
 @implementation IFDSession
@@ -278,6 +298,8 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
         _textQueue.qualityOfService=NSQualityOfServiceUserInitiated;
         _lastDrawnTime=NAN;
         _enabled=YES; _effectsEnabled=YES; _fontSize=20; _textOpacity=1; _area=.5;
+        _autoEnabled=![NSUserDefaults.standardUserDefaults boolForKey:@"IFDAutoDisabled"];
+        _autoStatus=@"等待剧集信息";
         if (!IFDSessions) IFDSessions=[NSHashTable weakObjectsHashTable];
         [IFDSessions addObject:self];
         [self updateMenu];
@@ -303,13 +325,20 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
         self.displayLink.preferredFrameRateRange=CAFrameRateRangeMake(60,60,60);
         [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
+    if(!self.metadataTimer){
+        __weak IFDSession *weak=self;
+        self.metadataTimer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(__unused NSTimer *timer){[weak pollMetadata];}];
+    }
+    [self pollMetadata];
 }
 - (void)stop {
     [self cancelTextPreparation]; [self clearLabels];
     [self.displayLink invalidate]; self.displayLink=nil; self.overlay.hidden=YES;
     self.cachedPlayer=nil; _clock.reset(); _lastDrawnTime=NAN;
+    [self.metadataTimer invalidate];self.metadataTimer=nil;
+    [self cancelOnline];self.pendingFingerprint=nil;self.metadataFingerprint=nil;
 }
-- (void)dealloc { [_onlineProgress cancel]; [_textQueue cancelAllOperations]; [_displayLink invalidate]; [_overlay removeFromSuperview]; }
+- (void)dealloc { [_metadataTimer invalidate];[_onlineProgress cancel]; [_textQueue cancelAllOperations]; [_displayLink invalidate]; [_overlay removeFromSuperview]; }
 - (UIAction *)action:(NSString *)title block:(void (^)(IFDSession *))block {
     __weak IFDSession *weak=self;
     return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *a) {
@@ -319,10 +348,20 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 - (void)updateMenu {
     NSMutableArray<UIMenuElement *> *items=[NSMutableArray array];
     UIAction *status=[UIAction actionWithTitle:(self.onlineProgress ? @"正在获取弹幕…" :
-        [NSString stringWithFormat:@"扩展 0.3.0 · %lu 条 · %g 号 · 延迟 %+.1fs",(unsigned long)self.comments.count,
+        [NSString stringWithFormat:@"扩展 0.4.0 · %lu 条 · %g 号 · 延迟 %+.1fs",(unsigned long)self.comments.count,
                                   (double)self.fontSize,self.delay]) image:nil identifier:nil handler:^(__unused UIAction *a){}];
     status.attributes=UIMenuElementAttributesDisabled;
     [items addObject:status];
+    UIAction *autoStatus=[UIAction actionWithTitle:[@"MiniMax：" stringByAppendingString:self.autoStatus?:@"等待识别"] image:nil identifier:nil handler:^(__unused UIAction *a){}];
+    autoStatus.attributes=UIMenuElementAttributesDisabled;[items addObject:autoStatus];
+    [items addObject:[self action:@"配置 MiniMax" block:^(IFDSession *s){[s configureAI];}]];
+    [items addObject:[self action:(self.autoEnabled?@"关闭自动匹配":@"开启自动匹配") block:^(IFDSession *s){
+        s.autoEnabled=!s.autoEnabled;[NSUserDefaults.standardUserDefaults setBool:!s.autoEnabled forKey:@"IFDAutoDisabled"];
+        if(!s.autoEnabled)[s cancelOnline];else {s.manualSelection=NO;[s matchMetadata:s.hostMetadata];}
+        [s updateMenu];
+    }]];
+    [items addObject:[self action:@"重新识别并匹配弹幕" block:^(IFDSession *s){s.manualSelection=NO;[s matchMetadata:s.hostMetadata];}]];
+    [items addObject:[self action:@"纠正剧名和集数" block:^(IFDSession *s){[s correctIdentity];}]];
     [items addObject:[self action:@"查看加载结果与支持范围" block:^(IFDSession *s){[s showSourceReport];}]];
     if(self.biliMask){
         [items addObject:[self action:(self.masksEnabled?@"关闭人物遮挡":@"开启人物遮挡") block:^(IFDSession *s){s.masksEnabled=!s.masksEnabled;[s resetMask];[s updateMenu];}]];
@@ -332,7 +371,8 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     if (self.onlineProgress) [items addObject:[self action:@"取消获取弹幕" block:^(IFDSession *s){ [s cancelOnline]; }]];
     [items addObject:[self action:@"导入 XML / BAS 弹幕" block:^(IFDSession *s){ [s importXML]; }]];
     [items addObject:[self action:(self.enabled?@"关闭弹幕":@"开启弹幕") block:^(IFDSession *s){
-        s.enabled=!s.enabled; s->_clock.reset(); [s cancelTextPreparation]; [s clearLabels]; [s updateMenu];
+        s.enabled=!s.enabled;if(!s.enabled){s.manualSelection=YES;[s cancelOnline];}
+        s->_clock.reset(); [s cancelTextPreparation]; [s clearLabels]; [s updateMenu];
     }]];
     [items addObject:[self action:(self.effectsEnabled?@"关闭特效（保留普通弹幕）":@"开启特效弹幕") block:^(IFDSession *s){s.effectsEnabled=!s.effectsEnabled;[s rebuild];}]];
     [items addObject:[self action:@"字号增大" block:^(IFDSession *s){ s.fontSize=MIN(32,s.fontSize+2); [s rebuild]; }]];
@@ -344,7 +384,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     [items addObject:[self action:@"恢复默认样式和时间" block:^(IFDSession *s){
         s.effectsEnabled=YES;s.fontSize=20; s.area=.5; s.textOpacity=1; s.delay=0; [s rebuild];
     }]];
-    [items addObject:[self action:@"清除本次弹幕" block:^(IFDSession *s){ [s cancelOnline]; s.comments=@[];s.sourceReport=nil;s.biliMask=nil;[s resetMask]; [s rebuild]; }]];
+    [items addObject:[self action:@"清除本次弹幕" block:^(IFDSession *s){ s.manualSelection=YES;[s cancelOnline]; s.comments=@[];s.sourceReport=nil;s.biliMask=nil;[s resetMask]; [s rebuild]; }]];
     self.controlsMenu=[UIMenu menuWithTitle:@"弹幕" children:items];
 }
 - (void)resetMask {
@@ -635,6 +675,83 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     // Visible comments take priority over speculative preparation.
     if (now>=_nextPrewarm) { [self prewarmAt:time]; _nextPrewarm=now+.1; }
 }
+- (void)pollMetadata {
+    NSDictionary *snapshot=IFDHostMetadata(self.controller);
+    NSData *data=[NSJSONSerialization dataWithJSONObject:snapshot options:NSJSONWritingSortedKeys error:nil];
+    NSString *fingerprint=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if(![fingerprint isEqualToString:self.pendingFingerprint]){
+        self.pendingFingerprint=fingerprint;
+        if(self.hostMetadata && ![self.hostMetadata isEqual:snapshot]){
+            // Invalidate outstanding AI/download/parser work before changing media.
+            [self cancelOnline];self.manualSelection=NO;self.comments=@[];self.sourceReport=nil;self.biliMask=nil;
+            [self resetMask];[self rebuild];
+        }
+        self.hostMetadata=snapshot;
+        self.autoStatus=snapshot.count?@"正在确认剧集信息":@"未读到剧集信息，可手动填写";
+        [self updateMenu];return;
+    }
+    if([fingerprint isEqualToString:self.metadataFingerprint])return;
+    self.metadataFingerprint=fingerprint;
+    if(self.autoEnabled && self.enabled && !self.manualSelection && snapshot.count && [IFDAutoMatchBridge hasAPIKey])
+        [self matchMetadata:snapshot];
+    else if(![IFDAutoMatchBridge hasAPIKey]){self.autoStatus=@"请先配置 API Key";[self updateMenu];}
+}
+- (void)configureAI {
+    UIViewController *vc=self.controller;if(!vc||vc.presentedViewController)return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"MiniMax 自动匹配"
+        message:@"识别时向 MiniMax 发送剧名、集数和文件名文本。Key 仅存本机钥匙串，不上传视频。已有 Key 时可留空保留。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=[IFDAutoMatchBridge hasAPIKey]?@"已保存 Key（留空保留）":@"MiniMax API Key";f.secureTextEntry=YES;f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.autocorrectionType=UITextAutocorrectionTypeNo;}];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"模型名称";f.text=[IFDAutoMatchBridge modelName];f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.autocorrectionType=UITextAutocorrectionTypeNo;}];
+    __weak IFDSession *weak=self;__weak UIAlertController *input=alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存并识别" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+        IFDSession *s=weak;if(!s)return;
+        NSString *key=input.textFields[0].text?:@"",*model=input.textFields[1].text?:@"";
+        if(![IFDAutoMatchBridge saveModelName:model] || (key.length && ![IFDAutoMatchBridge saveAPIKey:key])){
+            [s message:@"保存失败，请检查模型名称和钥匙串权限。"];return;
+        }
+        s.autoEnabled=YES;s.manualSelection=NO;[NSUserDefaults.standardUserDefaults setBool:NO forKey:@"IFDAutoDisabled"];
+        [s matchMetadata:s.hostMetadata];
+    }]];
+    if([IFDAutoMatchBridge hasAPIKey])[alert addAction:[UIAlertAction actionWithTitle:@"移除 Key" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a){
+        [weak cancelOnline];BOOL removed=[IFDAutoMatchBridge saveAPIKey:@""];
+        weak.autoStatus=removed?@"已移除 API Key":@"钥匙串移除失败";[weak updateMenu];
+    }]];
+    [vc presentViewController:alert animated:YES completion:nil];
+}
+- (void)correctIdentity {
+    UIViewController *vc=self.controller;if(!vc||vc.presentedViewController)return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"纠正剧名和集数"
+        message:@"填写作品名、季数和集数；电影可在集数处填“电影”。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    for(NSString *placeholder in @[@"剧名",@"季数（可留空）",@"集数 / 电影"])
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=placeholder;}];
+    __weak IFDSession *weak=self;__weak UIAlertController *input=alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"重新匹配" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+        NSString *title=input.textFields[0].text?:@"",*season=input.textFields[1].text?:@"",*episode=input.textFields[2].text?:@"";
+        if(title.length<2||title.length>160||episode.length>20||season.length>10){[weak message:@"请填写有效的剧名和集数。"];return;}
+        // Manual fields replace the conflicting host fields for this request.
+        weak.manualSelection=YES;
+        [weak matchMetadata:@{@"title":title,@"seasonNumber":season,@"episodeNumber":episode}];
+    }]];
+    [vc presentViewController:alert animated:YES completion:nil];
+}
+- (void)matchMetadata:(NSDictionary *)metadata {
+    if(!metadata.count){self.autoStatus=@"未读到剧集信息，请手动填写";[self updateMenu];return;}
+    if(![IFDAutoMatchBridge hasAPIKey]){self.autoStatus=@"请先配置 API Key";[self updateMenu];return;}
+    [self cancelOnline];NSUInteger generation=self.loadGeneration;
+    self.autoStatus=@"正在识别和匹配…";
+    __weak IFDSession *weak=self;
+    self.onlineProgress=[IFDAutoMatchBridge loadMetadata:metadata completion:^(NSDictionary *result,NSError *error){
+        IFDSession *s=weak;if(!s||generation!=s.loadGeneration)return;
+        s.onlineProgress=nil;
+        if(error){s.autoStatus=error.localizedDescription;[s updateMenu];return;}
+        [s acceptPayload:result generation:generation automatic:YES];
+    }];
+    [self updateMenu];
+}
 - (void)message:(NSString *)message {
     UIViewController *vc=self.controller;
     if (!vc || vc.presentedViewController) return;
@@ -645,13 +762,14 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 - (void)importXML {
     UIViewController *vc=self.controller;
     if (!vc || vc.presentedViewController || self.importing) return;
-    [self cancelOnline];
+    self.manualSelection=YES;[self cancelOnline];
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeXML,UTTypePlainText,UTTypeData] asCopy:NO];
     picker.delegate=self; picker.allowsMultipleSelection=NO;
     [vc presentViewController:picker animated:YES completion:nil];
 }
 - (void)cancelOnline {
+    if(self.onlineProgress)self.autoStatus=@"已取消，可重新识别";
     self.loadGeneration++; [self.onlineProgress cancel]; self.onlineProgress=nil; [self updateMenu];
 }
 - (void)enterSourceURL {
@@ -674,13 +792,20 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     [vc presentViewController:alert animated:YES completion:nil];
 }
 - (void)loadSourceURL:(NSString *)source {
+    self.manualSelection=YES;
     [self cancelOnline]; NSUInteger generation=self.loadGeneration;
     __weak IFDSession *weak=self;
     self.onlineProgress=[IFDOnlineSourceBridge loadSourceURL:source completion:^(NSDictionary *result, NSError *error){
         IFDSession *s=weak; if (!s || generation!=s.loadGeneration) return;
         s.onlineProgress=nil; [s updateMenu];
         if (error) { if (error.code!=-999) [s message:error.localizedDescription]; return; }
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        [s acceptPayload:result generation:generation automatic:NO];
+    }];
+    [self updateMenu];
+}
+- (void)acceptPayload:(NSDictionary *)result generation:(NSUInteger)generation automatic:(BOOL)automatic {
+    __weak IFDSession *weak=self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
             NSMutableArray<IFDComment *> *comments=[NSMutableArray array];NSUInteger skipped=0;
             for (NSDictionary *row in result[@"comments"]) {
                 if(comments.count>=30000)break;
@@ -699,22 +824,27 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
             IFDBiliMask *maskSource=[maskData isKindOfClass:NSData.class]?[[IFDBiliMask alloc] initWithData:maskData fps:[mask[@"fps"] doubleValue]]:nil;
             dispatch_async(dispatch_get_main_queue(),^{
                 IFDSession *current=weak;if(!current||generation!=current.loadGeneration)return;
-                if(!comments.count){[current message:@"来源未返回可显示的弹幕；可能没有数据或包含尚未支持的特效。现有弹幕保留。"];return;}
+                if(!comments.count){
+                    current.autoStatus=@"来源未返回可显示的弹幕，可换来源";[current updateMenu];
+                    if(!automatic)[current message:@"来源未返回可显示的弹幕；可能没有数据或包含尚未支持的特效。现有弹幕保留。"];return;
+                }
                 current.comments=comments;
                 NSMutableDictionary *summary=[result mutableCopy];[summary removeObjectForKey:@"comments"];
                 NSMutableDictionary *maskSummary=[mask mutableCopy];[maskSummary removeObjectForKey:@"fileData"];if(maskSummary)summary[@"mask"]=maskSummary;
                 current.sourceReport=summary;current.biliMask=maskSource;current.maskError=nil;current.enabled=YES;[current rebuild];
                 NSDictionary *acquisition=result[@"acquisition"];
                 BOOL partial=[result[@"failedSegments"] integerValue]>0||[result[@"truncated"] boolValue]||[acquisition[@"status"] isEqual:@"partial"];
-                [current message:[NSString stringWithFormat:@"已载入 %lu 条弹幕%@。%@ 可在齿轮菜单查看加载结果。",(unsigned long)comments.count,partial?@"（部分数据未获取）":@"",skipped?[NSString stringWithFormat:@" 跳过 %lu 条暂不支持或无效数据。",(unsigned long)skipped]:@""]];
+                NSDictionary *match=result[@"autoMatch"];
+                current.autoStatus=automatic?[NSString stringWithFormat:@"%@ · 第 %@ 集%@",match[@"title"]?:@"已匹配",match[@"episode"]?:@"?",partial?@"（部分数据）":@""]:@"使用手动来源";
+                [current updateMenu];
+                if(!automatic)[current message:[NSString stringWithFormat:@"已载入 %lu 条弹幕%@。%@ 可在齿轮菜单查看加载结果。",(unsigned long)comments.count,partial?@"（部分数据未获取）":@"",skipped?[NSString stringWithFormat:@" 跳过 %lu 条暂不支持或无效数据。",(unsigned long)skipped]:@""]];
             });
         });
-    }];
-    [self updateMenu];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)p didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url=urls.firstObject; if (!url || self.importing) return;
     self.importing=YES;
+    NSUInteger generation=self.loadGeneration;
     __weak IFDSession *weak=self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         BOOL scoped=[url startAccessingSecurityScopedResource];
@@ -748,7 +878,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
             else if (!reader.comments.count) failure=@"文件中没有可显示的普通或受支持的高级弹幕。";
         }
         dispatch_async(dispatch_get_main_queue(),^{
-            IFDSession *s=weak; if (!s) return; s.importing=NO;
+            IFDSession *s=weak; if (!s) return; s.importing=NO;if(generation!=s.loadGeneration)return;
             if (failure) { [s message:failure]; return; }
             s.comments=[reader.comments copy];s.sourceReport=nil;s.biliMask=nil;s.maskError=nil; s.enabled=YES; [s rebuild];
             [s message:[NSString stringWithFormat:@"已导入 %lu 条弹幕%@。%@",

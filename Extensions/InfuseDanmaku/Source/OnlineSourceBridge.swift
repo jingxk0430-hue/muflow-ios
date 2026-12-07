@@ -30,32 +30,33 @@ enum IFDSourcePolicy {
 
 @objc(IFDOnlineSourceBridge)
 final class IFDOnlineSourceBridge: NSObject {
+    static func sourcePayload(_ value: String) async throws -> [String: Any] {
+        let source = try IFDSourcePolicy.normalize(value)
+        if source.host?.hasSuffix("bilibili.com") == true || source.host == "b23.tv" {
+            let resolved = try await DanmakuSourceLink.resolve(source)
+            do { return try await IFDBilibiliSource.load(resolved) }
+            catch {
+                try Task.checkCancellation()
+                let fallback = try await NativeDanmakuService().commentsWithStatus(resolved, includeAdvanced: true)
+                guard !fallback.comments.isEmpty else { throw error }
+                var ordinary = IFDSourcePolicy.payload(fallback)
+                ordinary["acquisition"] = ["status": "partial", "issues": [["stage": "bilibiliAdvanced", "status": "unavailable"]]]
+                return ordinary
+            }
+        }
+        let result = try await NativeDanmakuService().commentsWithStatus(source, includeAdvanced: true)
+        guard !result.comments.isEmpty else { throw DanmakuError.empty }
+        return IFDSourcePolicy.payload(result)
+    }
     @objc(loadSourceURL:completion:)
     static func loadSourceURL(_ value: String,
                              completion: @escaping ([String: Any]?, NSError?) -> Void) -> Progress {
         let progress = Progress(totalUnitCount: 1)
         let task = Task {
             do {
-                let source = try IFDSourcePolicy.normalize(value)
                 // Direct source-site access. No external proxy, account cookies,
                 // webpage video extraction or changes to Infuse video playback.
-                let payload: [String: Any]
-                if source.host?.hasSuffix("bilibili.com") == true || source.host == "b23.tv" {
-                    let resolved = try await DanmakuSourceLink.resolve(source)
-                    do { payload = try await IFDBilibiliSource.load(resolved) }
-                    catch {
-                        try Task.checkCancellation()
-                        let fallback = try await NativeDanmakuService().commentsWithStatus(resolved, includeAdvanced: true)
-                        guard !fallback.comments.isEmpty else { throw error }
-                        var ordinary = IFDSourcePolicy.payload(fallback)
-                        ordinary["acquisition"] = ["status": "partial", "issues": [["stage": "bilibiliAdvanced", "status": "unavailable"]]]
-                        payload = ordinary
-                    }
-                } else {
-                    let result = try await NativeDanmakuService().commentsWithStatus(source, includeAdvanced: true)
-                    guard !result.comments.isEmpty else { throw DanmakuError.empty }
-                    payload = IFDSourcePolicy.payload(result)
-                }
+                let payload = try await sourcePayload(value)
                 try Task.checkCancellation()
                 await MainActor.run {
                     progress.completedUnitCount = 1

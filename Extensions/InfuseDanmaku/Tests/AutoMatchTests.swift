@@ -1,0 +1,79 @@
+import Foundation
+
+enum ServiceError: Error { case invalidURL }
+
+@main
+struct AutoMatchTests {
+    static func expect(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
+        if try !value() { throw IFDAutoError.message("TEST: " + message) }
+    }
+    static func mustFail(_ action: () throws -> Void) throws {
+        do { try action() } catch { return }
+        throw IFDAutoError.message("TEST: expected rejection")
+    }
+    static func response(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+    static func aiResponse(_ content: String, finish: String = "stop") throws -> Data {
+        try response(["choices": [["finish_reason": finish, "message": ["content": content]]], "base_resp": ["status_code": 0]])
+    }
+    static func main() async throws {
+        let identity = IFDIdentity(title: "庆余年", year: 2024, season: 2, episode: 5, isMovie: false, confidence: 0.99)
+        try identity.validate()
+        try mustFail { try IFDIdentity(title: "节目", year: nil, season: 1, episode: nil, isMovie: false, confidence: 1).validate() }
+        try mustFail { try IFDIdentity(title: "节目", year: nil, season: -1, episode: 1, isMovie: false, confidence: 1).validate() }
+        try mustFail { try IFDIdentity(title: "https://secret/path", year: nil, season: 1, episode: 1, isMovie: false, confidence: 1).validate() }
+        let candidate = IFDCandidate(id: "real", title: "庆余年第二季", year: "2024", category: "电视剧", links: ["qq": "https://v.qq.com/x/cover/example.html"])
+        try mustFail { _ = try IFDAutoMatcher.validateSelection(["id": "invented", "confidence": 1.0, "sameSeason": true], identity: identity, candidates: [candidate]) }
+        try mustFail { _ = try IFDAutoMatcher.validateSelection(["id": "real", "confidence": 0.7, "sameSeason": true], identity: identity, candidates: [candidate]) }
+        try mustFail { _ = try IFDAutoMatcher.validateSelection(["id": "real", "confidence": 0.99, "sameSeason": false], identity: identity, candidates: [candidate]) }
+        let old = IFDCandidate(id: "old", title: "庆余年", year: "2019", category: "电视剧", links: candidate.links)
+        try expect(try IFDAutoMatcher.validateSelection(["id": "old", "confidence": 0.99, "sameSeason": true], identity: identity, candidates: [old]) == nil, "year mismatch")
+        try mustFail { _ = try IFDAutoMatcher.jsonObject("<think>ignore</think>{}") }
+        try expect(try JSONSerialization.jsonObject(with: IFDAutoMatcher.jsonObject("```json\n{\"id\":null}\n```")) is [String: Any], "fenced JSON")
+
+        let matcher = IFDAutoMatcher(key: "fixture-key", model: "fixture", transport: { request in
+            let host = request.url!.host!
+            if host == "api.minimaxi.com" {
+                let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                let messages = body["messages"] as! [[String: String]]
+                let input = try JSONSerialization.jsonObject(with: Data(messages[1]["content"]!.utf8)) as! [String: Any]
+                try expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key", "AI authentication")
+                if input["metadata"] != nil {
+                    return try aiResponse(String(decoding: JSONEncoder().encode(identity), as: UTF8.self))
+                }
+                return try aiResponse("{\"id\":\"real\",\"confidence\":0.99,\"sameSeason\":true}")
+            }
+            try expect(request.value(forHTTPHeaderField: "Authorization") == nil, "key not sent to search source")
+            let query = Dictionary(uniqueKeysWithValues: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value!) })
+            if host == "api.so.360kan.com" {
+                try expect(query["pageno"] == "1" && query["pagenum"] == "10", "source pagination")
+                return try response(["data": ["longData": ["rows": [["en_id": "real", "titleTxt": "庆余年第二季", "year": "2024", "cat_name": "电视剧", "playlinks": candidate.links]]]]])
+            }
+            try expect(query["start"] == "5" && query["end"] == "5", "only requested episode")
+            return try response(["data": ["allepidetail": ["qq": [["playlink_num": "5", "url": "https://v.qq.com/x/cover/show/episode5.html"]]]]])
+        })
+        let (resolved, choice) = try await matcher.match(["filename": "庆余年.S02E05.2024.mkv"])
+        try expect(resolved == identity && choice.id == "real", "end-to-end fixture identity and selection")
+        let url = try await matcher.episodeURL(resolved, candidate: choice, site: "qq")
+        try expect(url.path.hasSuffix("episode5.html"), "real source URL")
+
+        var wrongEpisode = matcher
+        wrongEpisode.transport = { _ in try response(["data": ["allepidetail": ["qq": [["playlink_num": "1", "url": "https://v.qq.com/x/cover/show/episode1.html"]]]]]) }
+        do { _ = try await wrongEpisode.episodeURL(identity, candidate: candidate, site: "qq"); throw ServiceError.invalidURL }
+        catch is IFDAutoError {}
+        var exhausted = matcher
+        exhausted.transport = { _ in try response(["data": ["longData": []]]) }
+        let finalPage = try await exhausted.search("庆余年", page: 2)
+        try expect(finalPage.isEmpty, "empty final page")
+        do { _ = try await exhausted.search("节目", pageSize: 21); throw ServiceError.invalidURL }
+        catch is IFDAutoError {}
+        var cancelled = matcher
+        cancelled.transport = { _ in throw CancellationError() }
+        do { _ = try await cancelled.identify(["title": "节目"]); throw ServiceError.invalidURL }
+        catch is CancellationError {}
+        var truncated = matcher
+        truncated.transport = { _ in try aiResponse("{}", finish: "length") }
+        do { _ = try await truncated.identify(["title": "节目"]); throw ServiceError.invalidURL }
+        catch is IFDAutoError {}
+        print("auto match: identity, forged IDs, ambiguity, year, bounded pages, exact episode, key isolation, cancellation and truncated AI output passed")
+    }
+}
