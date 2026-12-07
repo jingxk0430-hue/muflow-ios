@@ -25,6 +25,7 @@ struct IFDIdentity: Codable, Equatable {
 struct IFDCandidate {
     let id: String, title: String, year: String, category: String
     let links: [String: String]
+    var resolvedEpisodeURLs: [String: URL] = [:]
     var json: [String: String] { ["id": id, "title": title, "year": year, "category": category] }
 }
 
@@ -178,13 +179,14 @@ struct IFDAutoMatcher {
         从候选中匹配同一作品和同一季，返回 {"id":null,"confidence":0.0,"sameSeason":false}。
         id只能选择输入候选中的id。原版、特别版、剪辑版、花絮、预告、访谈、重拍、不同季不能混用。
         有年份时必须一致。候选存在歧义或当前页没有明确匹配时id返回null。
-        第一季通常使用原剧名。第二季不能匹配第一季。不得生成网址或新的作品id。
+        第一季通常使用原剧名。第二季不能匹配第一季。同一作品同一季的常规国语版本可以匹配；动态漫、手游泡面番、剧场版、高光纯享不能替代正片。不得生成网址或新的作品id。
         """, ["identity": info, "candidates": candidates.map(\.json)])
         let decision = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
         return try Self.validateSelection(decision, identity: identity, candidates: candidates)
     }
 
     func episodeURL(_ identity: IFDIdentity, candidate: IFDCandidate, site: String) async throws -> URL {
+        if let resolved = candidate.resolvedEpisodeURLs[site] { return resolved }
         guard let link = candidate.links[site], let movie = SiteHTTP.mediaPage(link) else { throw IFDAutoError.message("来源不受支持。") }
         if identity.isMovie { return movie }
         let episode = identity.episode!
@@ -216,7 +218,23 @@ struct IFDAutoMatcher {
             guard rows.allSatisfy({ seen.insert($0.id).inserted }) else {
                 throw IFDAutoError.message("搜索来源没有正确翻页，请手动选择单集链接。")
             }
-            if let choice = try await select(identity, rows) { return (identity, choice) }
+            // Some providers ignore start/end (Bilibili entries may return an
+            // entire season). Reject that response and try another verified
+            // same-work candidate from this page, never pick row zero or slice.
+            var remaining = rows
+            for _ in 0..<3 {
+                guard var choice = try await select(identity, remaining) else { break }
+                for site in ["qq", "qiyi", "youku", "bilibili1"] where choice.links[site] != nil {
+                    do {
+                        let url = try await episodeURL(identity, candidate: choice, site: site)
+                        choice.resolvedEpisodeURLs[site] = url
+                        return (identity, choice)
+                    } catch {
+                        try Task.checkCancellation()
+                    }
+                }
+                remaining.removeAll { $0.id == choice.id }
+            }
         }
         throw IFDAutoError.message("已检查前 3 页或搜索末页，未找到明确匹配。请纠正剧名或粘贴单集链接。")
     }

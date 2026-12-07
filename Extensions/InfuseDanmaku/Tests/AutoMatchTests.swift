@@ -56,6 +56,36 @@ struct AutoMatchTests {
         let url = try await matcher.episodeURL(resolved, candidate: choice, site: "qq")
         try expect(url.path.hasSuffix("episode5.html"), "real source URL")
 
+        let animation = IFDIdentity(title: "一人之下", year: 2016, season: 1, episode: 1, isMovie: false, confidence: 0.99)
+        var sourceFallback = matcher
+        sourceFallback.transport = { request in
+            if request.url!.host == "api.minimaxi.com" {
+                let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                let messages = body["messages"] as! [[String: String]]
+                let input = try JSONSerialization.jsonObject(with: Data(messages[1]["content"]!.utf8)) as! [String: Any]
+                if input["metadata"] != nil { return try aiResponse(String(decoding: JSONEncoder().encode(animation), as: UTF8.self)) }
+                let candidates = input["candidates"] as! [[String: Any]]
+                return try aiResponse("{\"id\":\"\(candidates[0]["id"]!)\",\"confidence\":0.99,\"sameSeason\":true}")
+            }
+            if request.url!.host == "api.so.360kan.com" {
+                return try response(["data": ["longData": ["rows": [
+                    ["en_id": "bili", "titleTxt": "一人之下", "year": "2016", "cat_name": "动漫", "playlinks": ["bilibili1": "https://www.bilibili.com/bangumi/play/ep91588"]],
+                    ["en_id": "qq", "titleTxt": "一人之下 国语", "year": "2016", "cat_name": "动漫", "playlinks": ["qq": "https://v.qq.com/x/cover/show.html"]]
+                ]]]])
+            }
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            if query.contains(where: { $0.name == "site" && $0.value == "bilibili1" }) {
+                return try response(["data": ["allepidetail": ["bilibili1": [
+                    ["playlink_num": "1", "url": "https://www.bilibili.com/bangumi/play/ep91588"],
+                    ["playlink_num": "2", "url": "https://www.bilibili.com/bangumi/play/ep92642"]
+                ]]]])
+            }
+            return try response(["data": ["allepidetail": ["qq": [["playlink_num": "1", "url": "https://v.qq.com/x/cover/show/episode1.html"]]]]])
+        }
+        let (fallbackIdentity, fallbackChoice) = try await sourceFallback.match(["filename": "一人之下.S01E01.mkv"])
+        try expect(fallbackIdentity.episode == 1 && fallbackChoice.id == "qq", "whole-season response must fall back to another verified candidate")
+        try expect(fallbackChoice.resolvedEpisodeURLs["qq"]?.path.hasSuffix("episode1.html") == true, "verified exact episode URL retained")
+
         var wrongEpisode = matcher
         wrongEpisode.transport = { _ in try response(["data": ["allepidetail": ["qq": [["playlink_num": "1", "url": "https://v.qq.com/x/cover/show/episode1.html"]]]]]) }
         do { _ = try await wrongEpisode.episodeURL(identity, candidate: candidate, site: "qq"); throw ServiceError.invalidURL }
