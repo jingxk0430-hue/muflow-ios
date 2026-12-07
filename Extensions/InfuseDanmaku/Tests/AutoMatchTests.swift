@@ -1,6 +1,6 @@
 import Foundation
 
-enum ServiceError: Error { case invalidURL }
+enum ServiceError: Error { case invalidURL, http(Int) }
 
 @main
 struct AutoMatchTests {
