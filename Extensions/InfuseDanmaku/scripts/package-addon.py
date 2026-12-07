@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import plistlib
 import struct
+import subprocess
 import zipfile
 
 
@@ -22,6 +23,11 @@ def main():
     parser.add_argument("--build-url", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    repository = Path(__file__).resolve().parents[3]
+    current_commit = subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"], text=True).strip()
+    assert current_commit == args.commit, "Build is no longer the unified production HEAD; rebuild before packaging"
+    subprocess.run(["git", "-C", str(repository), "diff", "--quiet"], check=True)
+    subprocess.run(["git", "-C", str(repository), "diff", "--cached", "--quiet"], check=True)
     assert not args.output.exists(), "Output already exists"
     assert sha(args.base.read_bytes()) == args.base_sha256, "Production IPA baseline changed"
     dylib = args.dylib.read_bytes()
