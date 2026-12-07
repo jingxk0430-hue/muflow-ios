@@ -7,13 +7,16 @@
     (void)source;(void)completion;return nil;
 }
 @end
+static BOOL IFDTestAIEnabled=NO;
+static NSUInteger IFDTestAIRequests=0;
+static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
 @implementation IFDAutoMatchBridge
-+ (BOOL)hasAPIKey{return NO;}
++ (BOOL)hasAPIKey{return IFDTestAIEnabled;}
 + (BOOL)saveAPIKey:(NSString *)key{(void)key;return NO;}
 + (NSString *)modelName{return @"fixture";}
 + (BOOL)saveModelName:(NSString *)model{(void)model;return NO;}
 + (NSProgress *)loadMetadata:(NSDictionary *)metadata completion:(void (^)(NSDictionary *,NSError *))completion {
-    (void)metadata;(void)completion;return nil;
+    (void)metadata;++IFDTestAIRequests;IFDTestAICompletion=[completion copy];return [NSProgress progressWithTotalUnitCount:1];
 }
 @end
 @interface IFDTestPlayer : NSObject
@@ -119,7 +122,8 @@
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
                 assert(self.session.sceneLayers.count==1);self.session.effectsEnabled=NO;[self.session rebuild];assert(self.session.sceneLayers.count==0);
                 [self.session stop];assert(self.session.labels.count==0&&self.session.sceneLayers.count==0&&self.session.displayLink==nil);
-            NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup"]} options:NSJSONWritingPrettyPrinted error:nil];
+                [self verifyAutoMatchTransitions];
+            NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup",@"stable metadata auto trigger",@"next episode cancels old AI",@"stale AI completion discarded",@"stop cancels AI"]} options:NSJSONWritingPrettyPrinted error:nil];
             NSMutableDictionary *readback=[[NSJSONSerialization JSONObjectWithData:result options:0 error:nil] mutableCopy];
             readback[@"folderPickerChecks"]=@[@"folder-only open-in-place",@"retained delegate",@"original directory URL and child bytes unchanged",@"exactly-once completion",@"cancel, dismiss, host close and retry",@"duplicate request protection",@"unsupported host ABI preserved"];
             result=[NSJSONSerialization dataWithJSONObject:readback options:NSJSONWritingPrettyPrinted error:nil];
@@ -127,6 +131,26 @@
             });
         });
     });
+}
+- (void)verifyAutoMatchTransitions {
+    IFDTestController *vc=(IFDTestController *)self.window.rootViewController;
+    self.session.autoEnabled=YES;self.session.enabled=YES;self.session.manualSelection=NO;
+    IFDTestAIEnabled=YES;vc.title=@"Fixture.S01E01.mkv";
+    [self.session pollMetadata];[self.session pollMetadata];
+    assert(IFDTestAIRequests==1&&self.session.onlineProgress);
+    [self.session pollMetadata];assert(IFDTestAIRequests==1);
+    NSProgress *old=self.session.onlineProgress;
+    void (^first)(NSDictionary *,NSError *)=IFDTestAICompletion;
+    vc.title=@"Fixture.S01E02.mkv";[self.session pollMetadata];
+    assert(old.cancelled&&self.session.comments.count==0&&self.session.onlineProgress==nil);
+    NSDictionary *late=@{@"comments":@[@{@"time":@1,@"mode":@1,@"text":@"old episode",@"color":@16777215}]};
+    first(late,nil);assert(self.session.comments.count==0&&self.session.onlineProgress==nil);
+    [self.session pollMetadata];assert(IFDTestAIRequests==2);
+    NSProgress *second=self.session.onlineProgress;
+    void (^last)(NSDictionary *,NSError *)=IFDTestAICompletion;
+    [self.session stop];last(late,nil);
+    assert(second.cancelled&&self.session.onlineProgress==nil&&self.session.comments.count==0&&self.session.metadataTimer==nil);
+    IFDTestAICompletion=nil;IFDTestAIEnabled=NO;
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(IFDTestApp.class));}}
