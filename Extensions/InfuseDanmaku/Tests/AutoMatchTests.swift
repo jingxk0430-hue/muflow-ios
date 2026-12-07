@@ -56,6 +56,32 @@ struct AutoMatchTests {
         let url = try await matcher.episodeURL(resolved, candidate: choice, site: "qq")
         try expect(url.path.hasSuffix("episode5.html"), "real source URL")
 
+        let sixth = IFDIdentity(title: "一人之下", year: 2016, season: 6, episode: 1, isMovie: false, confidence: 0.99)
+        let sixthWork = IFDCandidate(id: "s6", title: "一人之下 第6季", year: "2026", category: "动漫", links: ["qq":"https://v.qq.com/x/cover/six/latest.html"])
+        let decision: [String:Any] = ["id":"s6","confidence":0.99,"sameSeason":true]
+        try expect(try IFDAutoMatcher.validateSelection(decision, identity: sixth, candidates: [sixthWork])?.id == "s6", "series-first-air year must not reject unique exact S06")
+        let otherVersion = IFDCandidate(id:"s6other",title:"一人之下 第六季",year:"2025",category:"动漫",links:sixthWork.links)
+        try expect(try IFDAutoMatcher.validateSelection(decision, identity: sixth, candidates: [sixthWork,otherVersion]) == nil, "multiple same-title seasons must preserve year ambiguity")
+        var indexMatcher = matcher
+        let index: [[String: Any]] = [["playlink_num":"25","url":"https://v.qq.com/x/cover/six/latest.html"],
+                                    ["playlink_num":"1","url":"https://v.qq.com/x/cover/six/first.html"],
+                                    ["playlink_num":"2","url":"https://v.qq.com/x/cover/six/second.html"]]
+        indexMatcher.transport = { _ in try response(["data":["ent_id":"s6","allepidetail":["qq":index]]]) }
+        let exactFirst = try await indexMatcher.episodeURL(sixth, candidate:sixthWork, site:"qq")
+        try expect(exactFirst.path.hasSuffix("first.html"), "S06E01 must use its unique explicit number, never position zero/latest E25")
+        let invalidDetails: [[String:Any]] = [
+            ["ent_id":"s6","allepidetail":["qq":index+[index[1]]]],
+            ["ent_id":"other-work","allepidetail":["qq":index]],
+            ["ent_id":"s6","allepidetail":["qq":[index[0]]]],
+            ["ent_id":"s6","allepidetail":["qq":Array(repeating:index[1],count:65)]],
+            ["ent_id":"s6","allepidetail":["qq":[["playlink_num":"1","url":"https://v.qq.com/x/cover/other/first.html"]]]]
+        ]
+        for invalid in invalidDetails {
+            indexMatcher.transport = { _ in try response(["data":invalid]) }
+            do { _ = try await indexMatcher.episodeURL(sixth,candidate:sixthWork,site:"qq"); throw ServiceError.invalidURL }
+            catch is IFDAutoError {}
+        }
+
         let animation = IFDIdentity(title: "一人之下", year: 2016, season: 1, episode: 1, isMovie: false, confidence: 0.99)
         var sourceFallback = matcher
         sourceFallback.transport = { request in
@@ -68,6 +94,9 @@ struct AutoMatchTests {
                 return try aiResponse("{\"id\":\"\(candidates[0]["id"]!)\",\"confidence\":0.99,\"sameSeason\":true}")
             }
             if request.url!.host == "api.so.360kan.com" {
+                if URLComponents(url:request.url!,resolvingAgainstBaseURL:false)!.queryItems!.contains(where:{$0.name=="pageno" && $0.value=="2"}) {
+                    return try response(["data":["longData":[]]])
+                }
                 return try response(["data": ["longData": ["rows": [
                     ["en_id": "bili", "titleTxt": "一人之下", "year": "2016", "cat_name": "动漫", "playlinks": ["bilibili1": "https://www.bilibili.com/bangumi/play/ep91588"]],
                     ["en_id": "qq", "titleTxt": "一人之下 国语", "year": "2016", "cat_name": "动漫", "playlinks": ["qq": "https://v.qq.com/x/cover/show.html"]]
@@ -82,9 +111,19 @@ struct AutoMatchTests {
             }
             return try response(["data": ["allepidetail": ["qq": [["playlink_num": "1", "url": "https://v.qq.com/x/cover/show/episode1.html"]]]]])
         }
-        let (fallbackIdentity, fallbackChoice) = try await sourceFallback.match(["filename": "一人之下.S01E01.mkv"])
-        try expect(fallbackIdentity.episode == 1 && fallbackChoice.id == "qq", "whole-season response must fall back to another verified candidate")
+        let (fallbackIdentity, fallbackChoice) = try await sourceFallback.match(["filename": "一人之下.S01E01.mkv"],sourceLoader:{ url in
+            if url.host == "www.bilibili.com" { throw IFDAutoError.message("fixture source unavailable") }
+            return ["comments":[["time":1.0,"mode":1,"text":"fixture"]]]
+        })
+        try expect(fallbackIdentity.episode == 1 && fallbackChoice.id == "qq" && fallbackChoice.acquiredPayload != nil, "source acquisition failure must fall back to another verified candidate")
         try expect(fallbackChoice.resolvedEpisodeURLs["qq"]?.path.hasSuffix("episode1.html") == true, "verified exact episode URL retained")
+        do {
+            _ = try await sourceFallback.match(["filename":"一人之下.S01E01.mkv"],sourceLoader:{ _ in throw IFDAutoError.message("fixture unavailable") })
+            throw ServiceError.invalidURL
+        } catch let error as IFDAutoError {
+            try expect(error.diagnostics?["sourceAttempts"] as? Int == 2, "failure diagnostics must distinguish found work from unavailable source")
+            try expect(error.localizedDescription.contains("来源暂未返回"), "do not misreport source failure as no search match")
+        }
 
         var wrongEpisode = matcher
         wrongEpisode.transport = { _ in try response(["data": ["allepidetail": ["qq": [["playlink_num": "1", "url": "https://v.qq.com/x/cover/show/episode1.html"]]]]]) }

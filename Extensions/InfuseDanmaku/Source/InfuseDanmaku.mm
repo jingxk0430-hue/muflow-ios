@@ -227,6 +227,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 @property(nonatomic,copy) NSString *metadataFingerprint;
 @property(nonatomic,copy) NSString *pendingFingerprint;
 @property(nonatomic,copy) NSString *autoStatus;
+@property(nonatomic,copy) NSDictionary *autoDiagnostics;
 @property BOOL autoEnabled;
 @property BOOL manualSelection;
 @property(nonatomic, strong) CADisplayLink *displayLink;
@@ -278,6 +279,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 - (void)updateMaskAt:(double)time jumped:(BOOL)jumped;
 - (void)showSourceReport;
 - (void)pollMetadata;
+- (void)showMatchDetails;
 - (void)matchMetadata:(NSDictionary *)metadata;
 - (void)configureAI;
 - (void)correctIdentity;
@@ -349,12 +351,13 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 - (void)updateMenu {
     NSMutableArray<UIMenuElement *> *items=[NSMutableArray array];
     UIAction *status=[UIAction actionWithTitle:(self.onlineProgress ? @"正在获取弹幕…" :
-        [NSString stringWithFormat:@"扩展 0.4.2 · %lu 条 · %g 号 · 延迟 %+.1fs",(unsigned long)self.comments.count,
+        [NSString stringWithFormat:@"扩展 0.4.3 · %lu 条 · %g 号 · 延迟 %+.1fs",(unsigned long)self.comments.count,
                                   (double)self.fontSize,self.delay]) image:nil identifier:nil handler:^(__unused UIAction *a){}];
     status.attributes=UIMenuElementAttributesDisabled;
     [items addObject:status];
     UIAction *autoStatus=[UIAction actionWithTitle:[@"MiniMax：" stringByAppendingString:self.autoStatus?:@"等待识别"] image:nil identifier:nil handler:^(__unused UIAction *a){}];
     autoStatus.attributes=UIMenuElementAttributesDisabled;[items addObject:autoStatus];
+    [items addObject:[self action:@"查看识别与匹配详情" block:^(IFDSession *s){[s showMatchDetails];}]];
     [items addObject:[self action:@"配置 MiniMax" block:^(IFDSession *s){[s configureAI];}]];
     [items addObject:[self action:(self.autoEnabled?@"关闭自动匹配":@"开启自动匹配") block:^(IFDSession *s){
         s.autoEnabled=!s.autoEnabled;[NSUserDefaults.standardUserDefaults setBool:!s.autoEnabled forKey:@"IFDAutoDisabled"];
@@ -682,6 +685,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     NSString *fingerprint=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if(![fingerprint isEqualToString:self.pendingFingerprint]){
         self.pendingFingerprint=fingerprint;
+        self.autoDiagnostics=nil;
         if(self.hostMetadata && ![self.hostMetadata isEqual:snapshot]){
             // Invalidate outstanding AI/download/parser work before changing media.
             [self cancelOnline];self.manualSelection=NO;self.comments=@[];self.sourceReport=nil;self.biliMask=nil;
@@ -696,6 +700,20 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     if(self.autoEnabled && self.enabled && !self.manualSelection && snapshot.count && [IFDAutoMatchBridge hasAPIKey])
         [self matchMetadata:snapshot];
     else if(![IFDAutoMatchBridge hasAPIKey]){self.autoStatus=@"请先配置 API Key";[self updateMenu];}
+}
+- (void)showMatchDetails {
+    NSMutableString *text=[NSMutableString stringWithString:self.autoStatus?:@"尚未开始识别"];
+    NSDictionary *details=self.autoDiagnostics,*identity=details[@"identity"];
+    if(identity){
+        [text appendFormat:@"\n\n识别：%@\n季：%@　集：%@\n年份线索：%@",identity[@"title"]?:@"未知",identity[@"season"]?:@"未知",identity[@"episode"]?:@"未知",identity[@"year"]?:@"未提供"];
+        [text appendFormat:@"\n已查页面：%@　候选：%@\n弹幕来源尝试：%@",details[@"pagesChecked"]?:@0,details[@"candidateCount"]?:@0,details[@"sourceAttempts"]?:@0];
+        for(NSDictionary *attempt in details[@"attempts"])
+            [text appendFormat:@"\n\n%@ · %@ · %@\n%@",attempt[@"title"]?:@"",attempt[@"year"]?:@"",attempt[@"site"]?:@"",attempt[@"reason"]?:@""];
+    }else if(self.sourceReport[@"autoMatch"]){
+        NSDictionary *match=self.sourceReport[@"autoMatch"];
+        [text appendFormat:@"\n\n作品：%@\n季：%@　集：%@\n来源：%@",match[@"title"],match[@"season"],match[@"episode"],match[@"source"]];
+    }
+    [self message:text];
 }
 - (void)configureAI {
     UIViewController *vc=self.controller;if(!vc||vc.presentedViewController)return;
@@ -743,12 +761,13 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     if(!metadata.count){self.autoStatus=@"未读到剧集信息，请手动填写";[self updateMenu];return;}
     if(![IFDAutoMatchBridge hasAPIKey]){self.autoStatus=@"请先配置 API Key";[self updateMenu];return;}
     [self cancelOnline];NSUInteger generation=self.loadGeneration;
+    self.autoDiagnostics=nil;
     self.autoStatus=@"正在识别和匹配…";
     __weak IFDSession *weak=self;
     self.onlineProgress=[IFDAutoMatchBridge loadMetadata:metadata completion:^(NSDictionary *result,NSError *error){
         IFDSession *s=weak;if(!s||generation!=s.loadGeneration)return;
         s.onlineProgress=nil;
-        if(error){s.autoStatus=error.localizedDescription;[s updateMenu];return;}
+        if(error){s.autoStatus=error.localizedDescription;s.autoDiagnostics=error.userInfo[@"IFDAutoDiagnostics"];[s updateMenu];return;}
         [s acceptPayload:result generation:generation automatic:YES];
     }];
     [self updateMenu];

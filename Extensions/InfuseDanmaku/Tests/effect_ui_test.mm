@@ -123,7 +123,7 @@ static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
                 assert(self.session.sceneLayers.count==1);self.session.effectsEnabled=NO;[self.session rebuild];assert(self.session.sceneLayers.count==0);
                 [self.session stop];assert(self.session.labels.count==0&&self.session.sceneLayers.count==0&&self.session.displayLink==nil);
                 [self verifyAutoMatchTransitions];
-            NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup",@"stable metadata auto trigger",@"next episode cancels old AI",@"stale AI completion discarded",@"stop cancels AI"]} options:NSJSONWritingPrettyPrinted error:nil];
+            NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup",@"stable metadata auto trigger",@"next episode cancels old AI",@"stale AI completion discarded",@"stop cancels AI",@"match failure diagnostics and menu"]} options:NSJSONWritingPrettyPrinted error:nil];
             NSMutableDictionary *readback=[[NSJSONSerialization JSONObjectWithData:result options:0 error:nil] mutableCopy];
             readback[@"folderPickerChecks"]=@[@"original folder-only open-in-place picker",@"retained host delegate after autorelease pool",@"original directory URL and child bytes unchanged",@"host saves connection before UI completion",@"modern and legacy selection, cancel, host close and retry",@"duplicate request protection",@"unrelated file pickers unchanged",@"unsupported host ABI preserved"];
             result=[NSJSONSerialization dataWithJSONObject:readback options:NSJSONWritingPrettyPrinted error:nil];
@@ -150,6 +150,14 @@ static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
     void (^last)(NSDictionary *,NSError *)=IFDTestAICompletion;
     [self.session stop];last(late,nil);
     assert(second.cancelled&&self.session.onlineProgress==nil&&self.session.comments.count==0&&self.session.metadataTimer==nil);
+    [self.session matchMetadata:@{@"title":@"Fixture.S06E01"}];
+    NSDictionary *diagnostics=@{@"identity":@{@"title":@"Fixture",@"season":@6,@"episode":@1},@"pagesChecked":@1,@"candidateCount":@1,@"sourceAttempts":@1,@"attempts":@[]};
+    NSError *failure=[NSError errorWithDomain:@"fixture" code:1 userInfo:@{NSLocalizedDescriptionKey:@"已找到作品，但来源弹幕未取得",@"IFDAutoDiagnostics":diagnostics}];
+    IFDTestAICompletion(nil,failure);
+    assert([self.session.autoDiagnostics isEqual:diagnostics]&&[self.session.autoStatus containsString:@"来源弹幕"]);
+    BOOL detailsMenu=NO;
+    for(UIMenuElement *item in self.session.controlsMenu.children)if([item.title isEqual:@"查看识别与匹配详情"])detailsMenu=YES;
+    assert(detailsMenu);[self.session stop];
     IFDTestAICompletion=nil;IFDTestAIEnabled=NO;
 }
 @end

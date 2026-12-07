@@ -44,29 +44,24 @@ final class IFDAutoMatchBridge: NSObject {
         let task = Task {
             do {
                 let matcher = IFDAutoMatcher(key: key, model: model)
-                let (identity, candidate) = try await matcher.match(metadata)
-                var payload: [String: Any]?, failure: Error?
-                // Try at most four real source links. Never ask AI to invent a URL.
-                for site in ["qq", "qiyi", "youku", "bilibili1"] where candidate.links[site] != nil {
-                    try Task.checkCancellation()
-                    do {
-                        let url = try await matcher.episodeURL(identity, candidate: candidate, site: site)
-                        var result = try await IFDOnlineSourceBridge.sourcePayload(url.absoluteString)
-                        result["autoMatch"] = ["title": candidate.title, "year": candidate.year,
-                            "season": identity.season ?? 0, "episode": identity.episode ?? 0,
-                            "source": site, "url": url.absoluteString, "model": model]
-                        payload = result; break
-                    } catch { failure = error }
-                }
+                let (identity, candidate) = try await matcher.match(metadata, sourceLoader: { url in
+                    try await IFDOnlineSourceBridge.sourcePayload(url.absoluteString)
+                })
                 try Task.checkCancellation()
-                guard let result = payload else { throw failure ?? IFDAutoError.message("已识别剧集，但未取得可用弹幕。可粘贴其他来源的单集链接。") }
+                guard var result = candidate.acquiredPayload, let source = candidate.resolvedEpisodeURLs.first else {
+                    throw IFDAutoError.message("已匹配剧集，但未取得可用弹幕。")
+                }
+                result["autoMatch"] = ["title": candidate.title, "year": candidate.year,
+                    "season": identity.season ?? 0, "episode": identity.episode ?? 0,
+                    "source": source.key, "url": source.value.absoluteString, "model": model]
                 await MainActor.run { progress.completedUnitCount = 1; progress.cancellationHandler = nil; completion(result, nil) }
             } catch {
                 let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
                 let message = cancelled ? "已取消自动匹配。" : ((error as? IFDAutoError)?.localizedDescription
                     ?? "已识别或搜索到候选，但未取得可用弹幕。请检查网络或改用单集链接。")
-                let failure = NSError(domain: "InfuseDanmaku.AutoMatch", code: cancelled ? -999 : 1,
-                    userInfo: [NSLocalizedDescriptionKey: message])
+                var info: [String: Any] = [NSLocalizedDescriptionKey: message]
+                if let details = (error as? IFDAutoError)?.diagnostics { info["IFDAutoDiagnostics"] = details }
+                let failure = NSError(domain: "InfuseDanmaku.AutoMatch", code: cancelled ? -999 : 1, userInfo: info)
                 await MainActor.run { progress.cancellationHandler = nil; completion(nil, failure) }
             }
         }
