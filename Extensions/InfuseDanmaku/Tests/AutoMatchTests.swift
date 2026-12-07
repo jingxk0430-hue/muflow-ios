@@ -45,7 +45,7 @@ struct AutoMatchTests {
             try expect(request.value(forHTTPHeaderField: "Authorization") == nil, "key not sent to search source")
             let query = Dictionary(uniqueKeysWithValues: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value!) })
             if host == "api.so.360kan.com" {
-                try expect(query["pageno"] == "1" && query["pagenum"] == "10", "source pagination")
+                try expect(query["pageno"] == "1" && query["pagenum"] == "20", "source pagination")
                 return try response(["data": ["longData": ["rows": [["en_id": "real", "titleTxt": "庆余年第二季", "year": "2024", "cat_name": "电视剧", "playlinks": candidate.links]]]]])
             }
             try expect(query["start"] == "5" && query["end"] == "5", "only requested episode")
@@ -65,10 +65,14 @@ struct AutoMatchTests {
         let finalPage = try await exhausted.search("庆余年", page: 2)
         try expect(finalPage.isEmpty, "empty final page")
         var oversized = matcher
-        oversized.transport = { _ in try response(["data": ["longData": ["rows": [["en_id": "1"], ["en_id": "2"]]]]]) }
-        do { _ = try await oversized.search("节目", pageSize: 1); throw ServiceError.invalidURL }
+        oversized.transport = { _ in try response(["data": ["longData": ["rows": Array(repeating: ["en_id": "1"], count: 51)]]]) }
+        do { _ = try await oversized.search("节目"); throw ServiceError.invalidURL }
         catch is IFDAutoError {}
-        do { _ = try await exhausted.search("节目", pageSize: 21); throw ServiceError.invalidURL }
+        var grouped = matcher
+        grouped.transport = { _ in try response(["data": ["longData": ["rows": (1...17).map { ["en_id": "group\($0)", "titleTxt": "一人之下 第\($0)季", "year": "2016", "cat_name": "动漫", "playlinks": ["qq": "https://v.qq.com/x/cover/example.html"]] }]]]) }
+        let groupedRows = try await grouped.search("一人之下")
+        try expect(groupedRows.count == 17, "upstream grouped page must not be mistaken for a pagination violation")
+        do { _ = try await exhausted.search("节目", page: 4); throw ServiceError.invalidURL }
         catch is IFDAutoError {}
         var cancelled = matcher
         cancelled.transport = { _ in throw CancellationError() }

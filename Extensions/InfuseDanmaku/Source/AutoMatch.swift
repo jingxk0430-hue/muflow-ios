@@ -110,12 +110,14 @@ struct IFDAutoMatcher {
         return identity
     }
 
-    // Search is source-paginated: default 10, maximum 20, bounded to 3 pages.
-    // Empty longData may be [] rather than {} in the upstream protocol.
-    func search(_ keyword: String, page: Int = 1, pageSize: Int = 10) async throws -> [IFDCandidate] {
-        guard (1...3).contains(page), (1...20).contains(pageSize) else { throw IFDAutoError.message("搜索分页参数无效。") }
+    // pageno selects an upstream page. The provider ignores pagenum for grouped
+    // longData (e.g. 一人之下 returns 17 rows even with pagenum=10).
+    // Request 20 as a hint, accept the entire provider page up to a hard cap of
+    // 50, never truncate/slice it into pretend client-side pages. At most 3 pages.
+    func search(_ keyword: String, page: Int = 1) async throws -> [IFDCandidate] {
+        guard (1...3).contains(page) else { throw IFDAutoError.message("搜索分页参数无效。") }
         let url = try SiteHTTP.url("https://api.so.360kan.com/index", query: [
-            "force_v": "1", "kw": keyword, "pageno": String(page), "pagenum": String(pageSize), "v_ap": "1", "tab": "all"
+            "force_v": "1", "kw": keyword, "pageno": String(page), "pagenum": "20", "v_ap": "1", "tab": "all"
         ])
         var request = URLRequest(url: url); request.timeoutInterval = 20
         request.setValue(SiteHTTP.agent, forHTTPHeaderField: "User-Agent")
@@ -123,9 +125,10 @@ struct IFDAutoMatcher {
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let body = root?["data"] as? [String: Any] else { throw IFDAutoError.message("搜索来源返回格式异常。") }
         if let empty = body["longData"] as? [Any], empty.isEmpty { return [] }
-        guard let rows = (body["longData"] as? [String: Any])?["rows"] as? [[String: Any]], rows.count <= pageSize else {
-            throw IFDAutoError.message("搜索来源未按约定返回分页结果。")
+        guard let rows = (body["longData"] as? [String: Any])?["rows"] as? [[String: Any]] else {
+            throw IFDAutoError.message("搜索来源返回格式异常，请稍后重试。")
         }
+        guard rows.count <= 50 else { throw IFDAutoError.message("搜索来源单页候选过多，请纠正为更准确的剧名后重试。") }
         var seen = Set<String>()
         return rows.compactMap { row in
             guard let id = row["en_id"] as? String, !id.isEmpty, id.count <= 100,

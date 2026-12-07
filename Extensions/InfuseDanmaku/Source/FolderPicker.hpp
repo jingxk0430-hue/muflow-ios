@@ -8,11 +8,11 @@ static __weak id IFDFolderActiveService;
 static IMP IFDFolderOriginalPresent;
 
 static void IFDFolderTrace(NSString *stage) {
-    NSLog(@"[InfuseDanmaku folder 0.4.1] %@",stage);
+    NSLog(@"[InfuseDanmaku folder 0.4.2] %@",stage);
     NSString *root=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     if (!root) return;
     NSString *path=[root stringByAppendingPathComponent:@"Infuse-folder-diagnostics.txt"];
-    NSData *data=[[NSString stringWithFormat:@"%@ 0.4.1 %@\n",NSDate.date,stage] dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *data=[[NSString stringWithFormat:@"%@ 0.4.2 %@\n",NSDate.date,stage] dataUsingEncoding:NSUTF8StringEncoding];
     NSFileHandle *file=[NSFileHandle fileHandleForWritingAtPath:path];
     if (!file) { [data writeToFile:path atomically:YES]; return; }
     NSError *error=nil; unsigned long long length=0;
