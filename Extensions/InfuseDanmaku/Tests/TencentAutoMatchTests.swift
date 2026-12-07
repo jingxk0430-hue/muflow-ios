@@ -91,6 +91,19 @@ enum TencentAutoMatchTests {
         _ = try await matcher.match(["filename":"一人之下S06E18.mp4"],refresh:true,sourceLoader:loader)
         try AutoMatchTests.expect(searchCalls==2,"refresh bypasses work cache")
         checks += ["whole match pipeline reuses work","refresh bypasses work cache"]
+        if let fixture=ProcessInfo.processInfo.environment["IFD_LIVE_SEARCH_FIXTURE"] {
+            let captured=try Data(contentsOf:URL(fileURLWithPath:fixture))
+            matcher.cache=IFDAutoCatalogCache()
+            matcher.transport={ request in
+                if request.url?.host=="api.so.360kan.com" { return captured }
+                let body=try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+                let params=body["page_params"] as! [String:String]
+                return try catalog(params["cid"]!,[18])
+            }
+            let (_,recorded)=try await matcher.match(["filename":"一人之下S06E18.mp4"],sourceLoader:loader)
+            try AutoMatchTests.expect(recorded.id=="PUTqbp7qNIG2ED" && recorded.resolvedEpisodeURLs["qq"]!.path.contains("/mzc00200fobieel/"),"captured complete CN search page selects exact S06 and verified cover")
+            checks.append("captured real CN search page through shipped Swift parser and selection")
+        }
         let result:[String:Any]=["passed":true,"checks":checks]
         if let output=ProcessInfo.processInfo.environment["IFD_TEST_RESULT"] {try AutoMatchTests.response(result).write(to:URL(fileURLWithPath:output))}
         print(String(decoding:try AutoMatchTests.response(result),as:UTF8.self))

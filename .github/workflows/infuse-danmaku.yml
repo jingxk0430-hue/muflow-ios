@@ -59,11 +59,12 @@ jobs:
         run: swift test --package-path ../../Packages/DanmakuCore
       - name: Test four-site URL and protocol bridge with local fixtures
         run: bash scripts/test-online.sh
-      - name: Verify real Tencent catalog and comments for eight matched episodes
-        run: bash scripts/test-auto-match-live.sh
       - name: Verify actual UIKit effect layers in simulator
         run: bash scripts/test-ui-effects.sh
+      - name: Verify real Tencent catalog and comments for eight matched episodes
+        run: bash scripts/test-auto-match-live.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: InfuseDanmaku-arm64-unsigned
           path: |
