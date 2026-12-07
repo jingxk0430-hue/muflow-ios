@@ -26,7 +26,7 @@ def main():
     assert sha(args.base.read_bytes()) == args.base_sha256, "Production IPA baseline changed"
     dylib = args.dylib.read_bytes()
     assert struct.unpack_from("<II", dylib) == (0xFEEDFACF, 0x100000C), "Expected ARM64 Mach-O"
-    assert b"0.4.0" in dylib or "0.4.0".encode("utf-16-le") in dylib, "Wrong add-on version"
+    assert b"0.4.1" in dylib or "0.4.1".encode("utf-16-le") in dylib, "Wrong add-on version"
     member = "Payload/infuse.app/InfuseDanmaku.dylib"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     partial = args.output.with_suffix(".ipa.partial")
@@ -46,7 +46,7 @@ def main():
             host_sha = sha(output.read("Payload/infuse.app/" + info["CFBundleExecutable"]))
         partial.replace(args.output)
         manifest = {
-            "addon_version": "0.4.0", "host_version": info["CFBundleShortVersionString"],
+            "addon_version": "0.4.1", "host_version": info["CFBundleShortVersionString"],
             "bundle_id": info["CFBundleIdentifier"], "commit": args.commit, "build_url": args.build_url,
             "base_sha256": args.base_sha256, "ipa": str(args.output.resolve()),
             "ipa_sha256": sha(args.output.read_bytes()), "addon_sha256": sha(dylib), "host_sha256": host_sha,
