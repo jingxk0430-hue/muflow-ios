@@ -123,7 +123,7 @@ struct IFDAutoMatcher {
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let body = root?["data"] as? [String: Any] else { throw IFDAutoError.message("搜索来源返回格式异常。") }
         if let empty = body["longData"] as? [Any], empty.isEmpty { return [] }
-        guard let rows = (body["longData"] as? [String: Any])?["rows"] as? [[String: Any]], rows.count <= 20 else {
+        guard let rows = (body["longData"] as? [String: Any])?["rows"] as? [[String: Any]], rows.count <= pageSize else {
             throw IFDAutoError.message("搜索来源未按约定返回分页结果。")
         }
         var seen = Set<String>()

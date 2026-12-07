@@ -64,6 +64,10 @@ struct AutoMatchTests {
         exhausted.transport = { _ in try response(["data": ["longData": []]]) }
         let finalPage = try await exhausted.search("庆余年", page: 2)
         try expect(finalPage.isEmpty, "empty final page")
+        var oversized = matcher
+        oversized.transport = { _ in try response(["data": ["longData": ["rows": [["en_id": "1"], ["en_id": "2"]]]]]) }
+        do { _ = try await oversized.search("节目", pageSize: 1); throw ServiceError.invalidURL }
+        catch is IFDAutoError {}
         do { _ = try await exhausted.search("节目", pageSize: 21); throw ServiceError.invalidURL }
         catch is IFDAutoError {}
         var cancelled = matcher
