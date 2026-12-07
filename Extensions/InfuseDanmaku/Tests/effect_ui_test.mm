@@ -10,13 +10,15 @@
 static BOOL IFDTestAIEnabled=NO;
 static NSUInteger IFDTestAIRequests=0;
 static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
+static NSDictionary *IFDTestMetadata;
+static BOOL IFDTestRefresh;
 @implementation IFDAutoMatchBridge
 + (BOOL)hasAPIKey{return IFDTestAIEnabled;}
 + (BOOL)saveAPIKey:(NSString *)key{(void)key;return NO;}
 + (NSString *)modelName{return @"fixture";}
 + (BOOL)saveModelName:(NSString *)model{(void)model;return NO;}
-+ (NSProgress *)loadMetadata:(NSDictionary *)metadata completion:(void (^)(NSDictionary *,NSError *))completion {
-    (void)metadata;++IFDTestAIRequests;IFDTestAICompletion=[completion copy];return [NSProgress progressWithTotalUnitCount:1];
++ (NSProgress *)loadMetadata:(NSDictionary *)metadata refresh:(BOOL)refresh completion:(void (^)(NSDictionary *,NSError *))completion {
+    IFDTestMetadata=[metadata copy];IFDTestRefresh=refresh;++IFDTestAIRequests;IFDTestAICompletion=[completion copy];return [NSProgress progressWithTotalUnitCount:1];
 }
 @end
 @interface IFDTestPlayer : NSObject
@@ -123,11 +125,14 @@ static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
                 assert(self.session.sceneLayers.count==1);self.session.effectsEnabled=NO;[self.session rebuild];assert(self.session.sceneLayers.count==0);
                 [self.session stop];assert(self.session.labels.count==0&&self.session.sceneLayers.count==0&&self.session.displayLink==nil);
                 [self verifyAutoMatchTransitions];
+                [self verifyChat:^{
             NSData *result=[NSJSONSerialization dataWithJSONObject:@{@"passed":@YES,@"advancedLayers":@(advanced),@"styledLayers":@(styled),@"checks":@[@"XML",@"background bitmap delivery",@"paused layer composition",@"backward seek",@"effect disable",@"BAS native text/path/button",@"BAS parent bounds",@"BAS paused compositor",@"BAS expired and backward seek",@"SVG mask worker delivery and stale frame clear",@"stop cleanup",@"stable metadata auto trigger",@"next episode cancels old AI",@"stale AI completion discarded",@"stop cancels AI",@"match failure diagnostics and menu"]} options:NSJSONWritingPrettyPrinted error:nil];
             NSMutableDictionary *readback=[[NSJSONSerialization JSONObjectWithData:result options:0 error:nil] mutableCopy];
             readback[@"folderPickerChecks"]=@[@"original folder-only open-in-place picker",@"retained host delegate after autorelease pool",@"original directory URL and child bytes unchanged",@"host saves connection before UI completion",@"modern and legacy selection, cancel, host close and retry",@"duplicate request protection",@"unrelated file pickers unchanged",@"unsupported host ABI preserved"];
+            readback[@"chatChecks"]=@[@"native sheet and menu",@"text send with bounded context",@"new query cancels old request",@"late reply ignored",@"accepted comments report in chat",@"follow-up receives matched identity",@"cancel and late completion",@"keyboard-safe layout and dismiss"];
             result=[NSJSONSerialization dataWithJSONObject:readback options:NSJSONWritingPrettyPrinted error:nil];
             [result writeToFile:[directory stringByAppendingPathComponent:@"effect-ui-result.json"] atomically:YES];
+                }];
             });
         });
     });
@@ -159,6 +164,39 @@ static void (^IFDTestAICompletion)(NSDictionary *,NSError *);
     for(UIMenuElement *item in self.session.controlsMenu.children)if([item.title isEqual:@"查看识别与匹配详情"])detailsMenu=YES;
     assert(detailsMenu);[self.session stop];
     IFDTestAICompletion=nil;IFDTestAIEnabled=NO;
+}
+- (void)verifyChat:(void (^)(void))done {
+    BOOL menu=NO;for(UIMenuElement *item in self.session.controlsMenu.children)if([item.title isEqual:@"聊天找弹幕"])menu=YES;assert(menu);
+    [self.session openDanmakuChat];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        UINavigationController *nav=(id)self.window.rootViewController.presentedViewController;
+        IFDChatPanel *panel=(id)nav.viewControllers.firstObject;assert([panel isKindOfClass:IFDChatPanel.class]);
+        assert(panel.input.bounds.size.height>=44&&panel.input.frame.size.width>50);
+        panel.input.text=@"帮我找一人之下第六季第18集弹幕";[panel send];
+        assert([IFDTestMetadata[@"userRequest"] containsString:@"第18集"]&&!IFDTestRefresh);
+        NSProgress *old=self.session.onlineProgress;void (^late)(NSDictionary *,NSError *)=IFDTestAICompletion;
+        panel.input.text=@"换第19集";[panel send];assert(old.cancelled);
+        assert([IFDTestMetadata[@"previousRequest0"] containsString:@"第18集"]);
+        late(nil,[NSError errorWithDomain:@"fixture" code:1 userInfo:@{NSLocalizedDescriptionKey:@"不应出现的旧回复"}]);
+        assert(![panel.transcript.text containsString:@"不应出现的旧回复"]);
+        NSDictionary *payload=@{@"comments":@[@{@"time":@1,@"mode":@1,@"text":@"聊天来源",@"color":@16777215}],@"failedSegments":@0,
+            @"autoMatch":@{@"title":@"一人之下 第6季",@"season":@6,@"episode":@19,@"source":@"qq",@"url":@"https://v.qq.com/x/cover/test/video19.html"}};
+        IFDTestAICompletion(payload,nil);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            assert(self.session.comments.count==1&&[panel.transcript.text containsString:@"已加载 1 条弹幕"]);
+            panel.input.text=@"换第20集";[panel send];
+            assert([IFDTestMetadata[@"previousEpisode"] isEqual:@"19"]);
+            NSProgress *pending=self.session.onlineProgress;void (^stale)(NSDictionary *,NSError *)=IFDTestAICompletion;
+            [panel cancelSearch];assert(pending.cancelled);stale(payload,nil);
+            assert([panel.transcript.text containsString:@"已取消查找"]);
+            [self.window layoutIfNeeded];
+            NSString *directory=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+            UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
+            UIImage *image=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *c){[self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];}];
+            [UIImagePNGRepresentation(image) writeToFile:[directory stringByAppendingPathComponent:@"chat-ui-preview.png"] atomically:YES];
+            [panel close];assert(panel.closed);IFDTestAICompletion=nil;done();
+        });
+    });
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(IFDTestApp.class));}}

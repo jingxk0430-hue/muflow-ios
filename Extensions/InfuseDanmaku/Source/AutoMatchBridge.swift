@@ -37,14 +37,14 @@ final class IFDAutoMatchBridge: NSObject {
         UserDefaults.standard.set(value, forKey: "IFDMiniMaxModel"); return true
     }
 
-    @objc(loadMetadata:completion:)
-    static func loadMetadata(_ metadata: [String: String], completion: @escaping ([String: Any]?, NSError?) -> Void) -> Progress {
+    @objc(loadMetadata:refresh:completion:)
+    static func loadMetadata(_ metadata: [String: String], refresh: Bool, completion: @escaping ([String: Any]?, NSError?) -> Void) -> Progress {
         let progress = Progress(totalUnitCount: 1)
         let key = apiKey() ?? "", model = modelName()
         let task = Task {
             do {
                 let matcher = IFDAutoMatcher(key: key, model: model)
-                let (identity, candidate) = try await matcher.match(metadata, sourceLoader: { url in
+                let (identity, candidate) = try await matcher.match(metadata, refresh:refresh, sourceLoader: { url in
                     try await IFDOnlineSourceBridge.sourcePayload(url.absoluteString)
                 })
                 try Task.checkCancellation()

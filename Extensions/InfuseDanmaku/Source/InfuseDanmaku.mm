@@ -13,6 +13,7 @@
 #import "BASScene.hpp"
 #import "BiliMaskPipeline.hpp"
 #import "FolderPicker.hpp"
+#import "ChatPanel.hpp"
 
 @interface IFDOnlineSourceBridge : NSObject
 + (NSProgress *)loadSourceURL:(NSString *)source completion:(void (^)(NSDictionary *, NSError *))completion;
@@ -22,7 +23,7 @@
 + (BOOL)saveAPIKey:(NSString *)key;
 + (NSString *)modelName;
 + (BOOL)saveModelName:(NSString *)model;
-+ (NSProgress *)loadMetadata:(NSDictionary *)metadata completion:(void (^)(NSDictionary *, NSError *))completion;
++ (NSProgress *)loadMetadata:(NSDictionary *)metadata refresh:(BOOL)refresh completion:(void (^)(NSDictionary *, NSError *))completion;
 @end
 @class IFDSession;
 static NSHashTable<IFDSession *> *IFDSessions;
@@ -228,6 +229,8 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 @property(nonatomic,copy) NSString *pendingFingerprint;
 @property(nonatomic,copy) NSString *autoStatus;
 @property(nonatomic,copy) NSDictionary *autoDiagnostics;
+@property(nonatomic,copy) void (^chatReply)(NSString *);
+@property(nonatomic,strong) NSMutableArray<NSString *> *chatQueries;
 @property BOOL autoEnabled;
 @property BOOL manualSelection;
 @property(nonatomic, strong) CADisplayLink *displayLink;
@@ -351,12 +354,13 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
 - (void)updateMenu {
     NSMutableArray<UIMenuElement *> *items=[NSMutableArray array];
     UIAction *status=[UIAction actionWithTitle:(self.onlineProgress ? @"正在获取弹幕…" :
-        [NSString stringWithFormat:@"扩展 0.4.3 · %lu 条 · %g 号 · 延迟 %+.1fs",(unsigned long)self.comments.count,
+        [NSString stringWithFormat:@"扩展 0.4.4 · %lu 条 · %g 号 · 延迟 %+.1fs",(unsigned long)self.comments.count,
                                   (double)self.fontSize,self.delay]) image:nil identifier:nil handler:^(__unused UIAction *a){}];
     status.attributes=UIMenuElementAttributesDisabled;
     [items addObject:status];
     UIAction *autoStatus=[UIAction actionWithTitle:[@"MiniMax：" stringByAppendingString:self.autoStatus?:@"等待识别"] image:nil identifier:nil handler:^(__unused UIAction *a){}];
     autoStatus.attributes=UIMenuElementAttributesDisabled;[items addObject:autoStatus];
+    [items addObject:[self action:@"聊天找弹幕" block:^(IFDSession *s){[s openDanmakuChat];}]];
     [items addObject:[self action:@"查看识别与匹配详情" block:^(IFDSession *s){[s showMatchDetails];}]];
     [items addObject:[self action:@"配置 MiniMax" block:^(IFDSession *s){[s configureAI];}]];
     [items addObject:[self action:(self.autoEnabled?@"关闭自动匹配":@"开启自动匹配") block:^(IFDSession *s){
@@ -689,6 +693,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
         if(self.hostMetadata && ![self.hostMetadata isEqual:snapshot]){
             // Invalidate outstanding AI/download/parser work before changing media.
             [self cancelOnline];self.manualSelection=NO;self.comments=@[];self.sourceReport=nil;self.biliMask=nil;
+            self.chatQueries=nil;
             [self resetMask];[self rebuild];
         }
         self.hostMetadata=snapshot;
@@ -697,9 +702,8 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     }
     if([fingerprint isEqualToString:self.metadataFingerprint])return;
     self.metadataFingerprint=fingerprint;
-    if(self.autoEnabled && self.enabled && !self.manualSelection && snapshot.count && [IFDAutoMatchBridge hasAPIKey])
-        [self matchMetadata:snapshot];
-    else if(![IFDAutoMatchBridge hasAPIKey]){self.autoStatus=@"请先配置 API Key";[self updateMenu];}
+    if(self.autoEnabled && self.enabled && !self.manualSelection && snapshot.count)
+        [self matchMetadata:snapshot refresh:NO reply:nil];
 }
 - (void)showMatchDetails {
     NSMutableString *text=[NSMutableString stringWithString:self.autoStatus?:@"尚未开始识别"];
@@ -758,16 +762,47 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     [vc presentViewController:alert animated:YES completion:nil];
 }
 - (void)matchMetadata:(NSDictionary *)metadata {
+    [self matchMetadata:metadata refresh:YES reply:nil];
+}
+- (void)finishChat:(NSString *)text {
+    void (^reply)(NSString *)=self.chatReply;self.chatReply=nil;if(reply)reply(text);
+}
+- (void)openDanmakuChat {
+    UIViewController *vc=self.controller;if(!vc||vc.presentedViewController)return;
+    IFDChatPanel *panel=[IFDChatPanel new];__weak IFDSession *weak=self;
+    panel.onSend=^(NSString *text,void (^reply)(NSString *)){
+        IFDSession *s=weak;if(!s){reply(@"播放器已关闭，请重新播放视频。");return;}
+        NSMutableDictionary *metadata=[s.hostMetadata mutableCopy]?:[NSMutableDictionary new];
+        metadata[@"userRequest"]=text;
+        if(!s.chatQueries)s.chatQueries=[NSMutableArray new];
+        for(NSUInteger i=0;i<s.chatQueries.count;i++)metadata[[NSString stringWithFormat:@"previousRequest%lu",(unsigned long)i]]=s.chatQueries[i];
+        NSDictionary *previous=s.sourceReport[@"autoMatch"];
+        for(NSString *name in @[@"title",@"season",@"episode"]){
+            id value=previous[name];if(value)metadata[[@"previous" stringByAppendingString:[name.capitalizedString substringToIndex:name.length]]]=[value description];
+        }
+        [s.chatQueries addObject:text];while(s.chatQueries.count>4)[s.chatQueries removeObjectAtIndex:0];
+        s.manualSelection=YES;
+        [s matchMetadata:metadata refresh:NO reply:reply];
+    };
+    panel.onCancel=^{[weak cancelOnline];};
+    UINavigationController *navigation=[[UINavigationController alloc] initWithRootViewController:panel];
+    navigation.modalPresentationStyle=UIModalPresentationPageSheet;
+    navigation.sheetPresentationController.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];
+    navigation.sheetPresentationController.prefersGrabberVisible=YES;
+    navigation.presentationController.delegate=panel;
+    [vc presentViewController:navigation animated:YES completion:nil];
+}
+- (void)matchMetadata:(NSDictionary *)metadata refresh:(BOOL)refresh reply:(void (^)(NSString *))reply {
     if(!metadata.count){self.autoStatus=@"未读到剧集信息，请手动填写";[self updateMenu];return;}
-    if(![IFDAutoMatchBridge hasAPIKey]){self.autoStatus=@"请先配置 API Key";[self updateMenu];return;}
     [self cancelOnline];NSUInteger generation=self.loadGeneration;
+    self.chatReply=reply;
     self.autoDiagnostics=nil;
     self.autoStatus=@"正在识别和匹配…";
     __weak IFDSession *weak=self;
-    self.onlineProgress=[IFDAutoMatchBridge loadMetadata:metadata completion:^(NSDictionary *result,NSError *error){
+    self.onlineProgress=[IFDAutoMatchBridge loadMetadata:metadata refresh:refresh completion:^(NSDictionary *result,NSError *error){
         IFDSession *s=weak;if(!s||generation!=s.loadGeneration)return;
         s.onlineProgress=nil;
-        if(error){s.autoStatus=error.localizedDescription;s.autoDiagnostics=error.userInfo[@"IFDAutoDiagnostics"];[s updateMenu];return;}
+        if(error){s.autoStatus=error.localizedDescription;s.autoDiagnostics=error.userInfo[@"IFDAutoDiagnostics"];[s updateMenu];[s finishChat:s.autoStatus];return;}
         [s acceptPayload:result generation:generation automatic:YES];
     }];
     [self updateMenu];
@@ -789,6 +824,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
     [vc presentViewController:picker animated:YES completion:nil];
 }
 - (void)cancelOnline {
+    [self finishChat:@"已取消查找，可以发送新的剧集。"];
     if(self.onlineProgress)self.autoStatus=@"已取消，可重新识别";
     self.loadGeneration++; [self.onlineProgress cancel]; self.onlineProgress=nil; [self updateMenu];
 }
@@ -846,6 +882,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
                 IFDSession *current=weak;if(!current||generation!=current.loadGeneration)return;
                 if(!comments.count){
                     current.autoStatus=@"来源未返回可显示的弹幕，可换来源";[current updateMenu];
+                    [current finishChat:current.autoStatus];
                     if(!automatic)[current message:@"来源未返回可显示的弹幕；可能没有数据或包含尚未支持的特效。现有弹幕保留。"];return;
                 }
                 current.comments=comments;
@@ -857,6 +894,7 @@ static NSString *const IFDMenuIdentifier=@"com.muflow.infusedanmaku.controls";
                 NSDictionary *match=result[@"autoMatch"];
                 current.autoStatus=automatic?[NSString stringWithFormat:@"%@ · 第 %@ 集%@",match[@"title"]?:@"已匹配",match[@"episode"]?:@"?",partial?@"（部分数据）":@""]:@"使用手动来源";
                 [current updateMenu];
+                [current finishChat:[NSString stringWithFormat:@"%@，已加载 %lu 条弹幕。%@",current.autoStatus,(unsigned long)comments.count,partial?@"部分数据未获取，可重新查找或换来源。":@""]];
                 if(!automatic)[current message:[NSString stringWithFormat:@"已载入 %lu 条弹幕%@。%@ 可在齿轮菜单查看加载结果。",(unsigned long)comments.count,partial?@"（部分数据未获取）":@"",skipped?[NSString stringWithFormat:@" 跳过 %lu 条暂不支持或无效数据。",(unsigned long)skipped]:@""]];
             });
         });
@@ -965,7 +1003,10 @@ static void IFDInstallClass(Class cls) {
                     objc_setAssociatedObject(vc,IFDSessionKey,session,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 }
                 [session start];
-            } else [session stop];
+            } else {
+                UINavigationController *presented=[vc.presentedViewController isKindOfClass:UINavigationController.class]?(id)vc.presentedViewController:nil;
+                if(![presented.viewControllers.firstObject isKindOfClass:IFDChatPanel.class])[session stop];
+            }
         });
         // Add an override when inherited, so UIViewController itself is untouched.
         if (!class_addMethod(cls,selector,replacement,method_getTypeEncoding(method)))

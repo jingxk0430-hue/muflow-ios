@@ -49,4 +49,4 @@ for _ in range(90):
  time.sleep(1)
 else:raise SystemExit('UIKit effect tests did not finish; check simulator crash reports')
 PY
-cp "$task_container/Documents/"effect-ui-* "$task_container/Documents/bas-ui-preview.png" "$task_root/build/"
+cp "$task_container/Documents/"effect-ui-* "$task_container/Documents/bas-ui-preview.png" "$task_container/Documents/chat-ui-preview.png" "$task_root/build/"

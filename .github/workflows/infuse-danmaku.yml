@@ -59,6 +59,8 @@ jobs:
         run: swift test --package-path ../../Packages/DanmakuCore
       - name: Test four-site URL and protocol bridge with local fixtures
         run: bash scripts/test-online.sh
+      - name: Verify real Tencent catalog and comments for eight matched episodes
+        run: bash scripts/test-auto-match-live.sh
       - name: Verify actual UIKit effect layers in simulator
         run: bash scripts/test-ui-effects.sh
       - uses: actions/upload-artifact@v4
@@ -71,5 +73,8 @@ jobs:
             Extensions/InfuseDanmaku/build/bas-ui-preview.png
             Extensions/InfuseDanmaku/build/effect-ui-preview.png
             Extensions/InfuseDanmaku/build/effect-ui-result.json
+            Extensions/InfuseDanmaku/build/chat-ui-preview.png
+            Extensions/InfuseDanmaku/build/auto-match-result.json
+            Extensions/InfuseDanmaku/build/auto-match-live-result.json
           retention-days: 7
           if-no-files-found: error
