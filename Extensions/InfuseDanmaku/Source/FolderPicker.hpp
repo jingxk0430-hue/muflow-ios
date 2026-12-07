@@ -139,6 +139,9 @@ static BOOL IFDInstallFolderPickerClass(Class cls) {
     IFDInstallFolderPresentationHook();
     IMP originalOpen=method_getImplementation(opening),originalHide=method_getImplementation(hiding);
     IMP replacement=imp_implementationWithBlock(^(id service,NSURL *directory,UIViewController *presenter,id completion){
+        // The parameter's verified ABI is a block, although its argument is
+        // deliberately opaque here. Copy before a possible main-queue handoff.
+        id retainedCompletion=[completion copy];
         void (^begin)(void)=^{
             IFDFolderSession *existing=objc_getAssociatedObject(service,IFDFolderSessionKey);
             if (existing && !existing.finished && existing.picker) {
@@ -147,7 +150,7 @@ static BOOL IFDInstallFolderPickerClass(Class cls) {
             id previous=IFDFolderActiveService;
             IFDFolderActiveService=service;
             @try {
-                ((void(*)(id,SEL,id,id,id))originalOpen)(service,open,directory,presenter,completion);
+                ((void(*)(id,SEL,id,id,id))originalOpen)(service,open,directory,presenter,retainedCompletion);
             } @finally { IFDFolderActiveService=previous; }
         };
         if (NSThread.isMainThread) begin(); else dispatch_async(dispatch_get_main_queue(),begin);
